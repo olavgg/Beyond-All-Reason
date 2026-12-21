@@ -1332,6 +1332,67 @@ local options = {
 
 	-- NOTE: update language/en/interface.json when you change name or desc
 	{
+		key = "map_nightmode",
+		name = "Night Mode",
+		desc = "Changes map lighting to night, deep night, twilight, or a continuous day/night cycle.",
+		type = "list",
+		def = "off",
+		section = "options_extra",
+		items = {
+			{
+				key = "off",
+				name = "Map Default",
+				desc = "Use the map's original lighting.",
+				lock = { "map_nightmode_cycle" },
+			},
+			{
+				key = "night",
+				name = "Night",
+				desc = "Moonlit night lighting across the whole map.",
+				lock = { "map_nightmode_cycle" },
+			},
+			{
+				key = "deepnight",
+				name = "Deep Night",
+				desc = "Darker atmospheric night for stronger spotlight and dynamic light contrast.",
+				lock = { "map_nightmode_cycle" },
+			},
+			{
+				key = "twilight",
+				name = "Twilight",
+				desc = "Low-angle dusk lighting with long shadows.",
+				lock = { "map_nightmode_cycle" },
+			},
+			{
+				key = "cycle",
+				name = "Day / Night Cycle",
+				desc = "Smoothly cycles time of day from noon through night and back.",
+				unlock = { "map_nightmode_cycle" },
+			},
+		},
+	},
+
+	-- NOTE: update language/en/interface.json when you change name or desc
+	{
+		key = "map_nightmode_cycle",
+		name = "Day / Night Cycle Length",
+		desc = "Minutes per full day/night cycle when Night Mode is set to Day / Night Cycle.",
+		type = "number",
+		def = 10,
+		min = 2,
+		max = 60,
+		step = 1,
+		section = "options_extra",
+	},
+
+	{
+		key = "sub_header",
+		section = "options_extra",
+		type = "separator",
+	},
+
+	-- NOTE: update language/en/interface.json when you change name or desc
+	{
 		key = "ruins",
 		name = "Ruins",
 		desc = "Remains of the battles once fought",

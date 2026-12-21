@@ -3705,6 +3705,7 @@
 			"GlassUpdateSun": "Refresh glass shader sun uniforms",
 			"NightMode": "Reset lighting (no args) or set night lighting: [nightR] [nightG] [nightB] [azimuth] [altitude] [shadowFactor]",
 			"NightModeToggle": "Toggle automatic night-mode transitions",
+			"nightmode": "[off|night|deepnight|twilight|cycle] ([cycleMinutes]) Set the map night mode",
 			"PrintSun": "Print current sun/atmosphere lighting settings",
 			"waterlevel": "[value] Adjust map water level offset",
 			"lavalevel": "Progress to the next lava tide (no args) or set a specific lava level: [level] ([speed] [dwellTime])",
@@ -4251,6 +4252,36 @@
 			"name": "Advanced Tide Rhythm",
 			"desc": "Table with format {MapHeight (elmo), Rate (elmo/s), Dwell Time (s)}, e.g. {0, 6, 60},{100, 3, 20}",
 			"hint": "{Lava Height, Rise/Fall Rate, Dwell Time}"
+		},
+		"map_nightmode": {
+			"name": "Night Mode",
+			"desc": "Changes map lighting to night, deep night, twilight, or a continuous day/night cycle.",
+			"items": {
+				"off": {
+					"name": "Map Default",
+					"desc": "Use the map's original lighting."
+				},
+				"night": {
+					"name": "Night",
+					"desc": "Moonlit night lighting across the whole map."
+				},
+				"deepnight": {
+					"name": "Deep Night",
+					"desc": "Darker atmospheric night for stronger spotlight and dynamic light contrast."
+				},
+				"twilight": {
+					"name": "Twilight",
+					"desc": "Low-angle dusk lighting with long shadows."
+				},
+				"cycle": {
+					"name": "Day / Night Cycle",
+					"desc": "Smoothly cycles time of day from noon through night and back."
+				}
+			}
+		},
+		"map_nightmode_cycle": {
+			"name": "Day / Night Cycle Length",
+			"desc": "Minutes per full day/night cycle when Night Mode is set to Day / Night Cycle."
 		},
 		"ruins": {
 			"name": "Ruins",
