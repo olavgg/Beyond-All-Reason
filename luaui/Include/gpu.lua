@@ -7,6 +7,8 @@ local isIntel = vendor == "Intel"
 local isAMD = vendor == "AMD"
 -- Apple Silicon runs through zink, which reports under Mesa: "zink Vulkan 1.3(Apple M3 Max (MESA_KOSMICKRISP))".
 local isAppleSilicon = string.find(renderer, "apple m", 1, true) ~= nil
+local isZink = string.find(renderer, "zink", 1, true) ~= nil
+local isNativeVulkan = string.find(renderer, "vulkan", 1, true) ~= nil and not isZink
 
 local isIntegrated = false
 if isIntel then
@@ -23,5 +25,7 @@ return {
 	isIntel = isIntel,
 	isAMD = isAMD,
 	isAppleSilicon = isAppleSilicon,
+	isZink = isZink,
+	isNativeVulkan = isNativeVulkan,
 	isIntegrated = isIntegrated,
 }

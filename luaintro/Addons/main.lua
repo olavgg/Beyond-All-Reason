@@ -200,6 +200,12 @@ local function CheckHardware()
 	if Platform ~= nil and Platform.gpuVendor == "Intel" then
 		return false
 	end
+	if Platform ~= nil and type(Platform.glRenderer) == "string" then
+		local glRenderer = string.lower(Platform.glRenderer)
+		if string.find(glRenderer, "vulkan", 1, true) and not string.find(glRenderer, "zink", 1, true) then
+			return false
+		end
+	end
 	return true
 end
 local guishader = CheckHardware()

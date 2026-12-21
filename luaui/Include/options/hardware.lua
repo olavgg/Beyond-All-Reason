@@ -3,7 +3,7 @@ local isPotatoGpu = false
 local gpuMem = (Platform.gpuMemorySize or 0) / 1000 -- gpuMemorySize is in KB (only Nvidia reports nonzero), /1000 ≈ MB
 local gpu = VFS.Include("luaui/Include/gpu.lua")
 
-if not Platform.glHaveGL4 then
+if not Platform.glHaveGL4 and not gpu.isNativeVulkan then
 	-- No GL4 support means the engine can't use modern rendering paths
 	isPotatoGpu = true
 elseif gpu.isNvidia then

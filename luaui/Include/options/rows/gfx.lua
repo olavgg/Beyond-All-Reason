@@ -19,6 +19,120 @@ return function(model)
 	local loadWidgetData = model.loadWidgetData
 	local GetWidgetToggleValue = model.GetWidgetToggleValue
 
+	local function isVulkanRunning()
+		if type(hardware) == "table" and type(hardware.gpu) == "table" and hardware.gpu.isNativeVulkan ~= nil then
+			return hardware.gpu.isNativeVulkan
+		end
+		if type(Platform) ~= "table" or type(Platform.glRenderer) ~= "string" then
+			return false
+		end
+		local renderer = string.lower(Platform.glRenderer)
+		return string.find(renderer, "vulkan", 1, true) ~= nil and string.find(renderer, "zink", 1, true) == nil
+	end
+
+	local function isVulkanSupported()
+		return isVulkanRunning()
+			or (
+				type(Engine) == "table"
+				and type(Engine.FeatureSupport) == "table"
+				and Engine.FeatureSupport.vulkanRenderer == true
+			)
+	end
+
+	local function isVulkanSelected()
+		return isVulkanSupported() and Spring.GetConfigInt("VulkanRenderer", 0) == 1
+	end
+
+	local function parseTopLevelGameScriptFields(script)
+		if type(script) ~= "string" or script == "" then
+			return nil
+		end
+		local fields = {}
+		local depth = 0
+		local lineStart = 1
+		for i = 1, #script do
+			local c = string.sub(script, i, i)
+			if c == "{" then
+				depth = depth + 1
+				lineStart = i + 1
+			elseif c == "}" then
+				depth = depth - 1
+				lineStart = i + 1
+			elseif c == ";" then
+				if depth == 1 then
+					local entry = string.sub(script, lineStart, i - 1)
+					local k, v = string.match(entry, "^%s*([%w_]+)%s*=%s*(.-)%s*$")
+					if k and v then
+						fields[string.lower(k)] = v
+					end
+				end
+				lineStart = i + 1
+			elseif c == "\n" or c == "\r" then
+				lineStart = i + 1
+			end
+		end
+		return fields
+	end
+
+	local function isSessionStartScriptValid(script)
+		local fields = parseTopLevelGameScriptFields(script)
+		if not fields or fields.ishost ~= "1" then
+			return false
+		end
+		if type(Game) ~= "table" or type(Game.mapName) ~= "string" then
+			return false
+		end
+		if not fields.mapname or string.lower(fields.mapname) ~= string.lower(Game.mapName) then
+			return false
+		end
+		if not fields.gametype then
+			return false
+		end
+		local scriptGameType = string.lower(fields.gametype)
+		local fullGameName = (Game.gameName and Game.gameVersion)
+				and string.lower(Game.gameName .. " " .. Game.gameVersion)
+			or nil
+		local modName = Game.modName and string.lower(Game.modName) or nil
+		local gameName = Game.gameName and string.lower(Game.gameName) or nil
+		if scriptGameType ~= fullGameName and scriptGameType ~= modName and scriptGameType ~= gameName then
+			return false
+		end
+		local localPlayerName = Spring.GetLocalPlayerID
+			and Spring.GetPlayerInfo
+			and select(1, Spring.GetPlayerInfo(Spring.GetLocalPlayerID()))
+		if
+			not localPlayerName
+			or not fields.myplayername
+			or string.lower(fields.myplayername) ~= string.lower(localPlayerName)
+		then
+			return false
+		end
+		return true
+	end
+
+	local vulkanRestartConfirmPending = false
+	local vulkanRestartRow = nil
+
+	local function resetVulkanRestartConfirm()
+		vulkanRestartConfirmPending = false
+		if vulkanRestartRow then
+			vulkanRestartRow.buttonText = BAR.I18N("ui.settings.option.vulkan_renderer_restart_button")
+		end
+	end
+
+	local function isVulkanRestartPending()
+		return isVulkanSupported()
+			and isVulkanSelected() ~= isVulkanRunning()
+			and upkeep.isSinglePlayer == true
+			and upkeep.hasLoadedStartScript == true
+			and not upkeep.rwsRestorePending
+			and isSessionStartScriptValid(upkeep.startScript)
+	end
+
+	local function isVulkanHdrSelected()
+		return isVulkanSelected() and Spring.GetConfigInt("VulkanHDR", 0) == 1
+	end
+
 	local screenModes = WG.screenMode and WG.screenMode.GetScreenModes() or {}
 	local displays = WG.screenMode and WG.screenMode.GetDisplays() or {}
 
@@ -160,6 +274,314 @@ return function(model)
 
 				model.onListChanged()
 				model.manualChange = true
+			end,
+		},
+		{
+			id = "label_gfx_vulkan",
+			group = "gfx",
+			available = isVulkanSupported(),
+			name = BAR.I18N("ui.settings.option.label_vulkan"),
+			category = types.basic,
+		},
+		{
+			id = "vulkan_renderer",
+			group = "gfx",
+			available = isVulkanSupported(),
+			category = types.basic,
+			name = BAR.I18N("ui.settings.option.vulkan_renderer"),
+			type = "select",
+			options = {
+				BAR.I18N("ui.settings.option.vulkan_backend_opengl"),
+				BAR.I18N("ui.settings.option.vulkan_backend_vulkan14"),
+			},
+			restart = true,
+			value = (Spring.GetConfigInt("VulkanRenderer", 0) == 1) and 2 or 1,
+			description = BAR.I18N("ui.settings.option.vulkan_renderer_descr"),
+			onload = function(option)
+				option.value = (Spring.GetConfigInt("VulkanRenderer", 0) == 1) and 2 or 1
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanRenderer", value == 2 and 1 or 0)
+				resetVulkanRestartConfirm()
+				model.applyFilter()
+			end,
+		},
+		{
+			id = "vulkan_renderer_restart",
+			group = "gfx",
+			available = isVulkanSupported(),
+			category = types.basic,
+			visible = isVulkanRestartPending,
+			name = BAR.I18N("ui.settings.option.vulkan_renderer_restart"),
+			buttonText = BAR.I18N("ui.settings.option.vulkan_renderer_restart_button"),
+			type = "click",
+			description = BAR.I18N("ui.settings.option.vulkan_renderer_restart_descr"),
+			onclick = function(option)
+				vulkanRestartRow = option or vulkanRestartRow
+				if not isVulkanRestartPending() then
+					resetVulkanRestartConfirm()
+					return
+				end
+				if Spring.GetGameFrame() > 0 then
+					if not vulkanRestartConfirmPending then
+						vulkanRestartConfirmPending = true
+						if vulkanRestartRow then
+							vulkanRestartRow.buttonText =
+								BAR.I18N("ui.settings.option.vulkan_renderer_restart_confirm_button")
+						end
+						model.onListChanged()
+						return
+					end
+					resetVulkanRestartConfirm()
+					if not Spring.GetSpectatingState() then
+						Spring.SendLuaRulesMsg("restart_with_state")
+					else
+						Spring.Restart("", upkeep.startScript)
+					end
+				else
+					resetVulkanRestartConfirm()
+					Spring.Restart("", upkeep.startScript)
+				end
+			end,
+		},
+		{
+			id = "vulkan_quality",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_quality"),
+			type = "select",
+			options = {
+				BAR.I18N("ui.settings.option.vulkan_quality_low"),
+				BAR.I18N("ui.settings.option.vulkan_quality_medium"),
+				BAR.I18N("ui.settings.option.vulkan_quality_high"),
+				BAR.I18N("ui.settings.option.vulkan_quality_ultra"),
+			},
+			value = math.max(1, math.min(4, Spring.GetConfigInt("VulkanQuality", 3) + 1)),
+			description = BAR.I18N("ui.settings.option.vulkan_quality_descr"),
+			onload = function(option)
+				option.value = math.max(1, math.min(4, Spring.GetConfigInt("VulkanQuality", 3) + 1))
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanQuality", math.max(0, math.min(3, value - 1)))
+			end,
+		},
+		{
+			id = "vulkan_rtx_shadows",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_rtx_shadows"),
+			type = "bool",
+			value = Spring.GetConfigInt("VulkanRTXShadows", 0) == 1,
+			description = BAR.I18N("ui.settings.option.vulkan_rtx_shadows_descr"),
+			onload = function(option)
+				option.value = Spring.GetConfigInt("VulkanRTXShadows", 0) == 1
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanRTXShadows", value and 1 or 0)
+			end,
+		},
+		{
+			id = "vulkan_rtx_gi",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_rtx_gi"),
+			type = "bool",
+			value = Spring.GetConfigInt("VulkanRTXGI", 0) == 1,
+			description = BAR.I18N("ui.settings.option.vulkan_rtx_gi_descr"),
+			onload = function(option)
+				option.value = Spring.GetConfigInt("VulkanRTXGI", 0) == 1
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanRTXGI", value and 1 or 0)
+			end,
+		},
+		{
+			id = "vulkan_rtx_pathtracing",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_rtx_pathtracing"),
+			type = "select",
+			options = {
+				BAR.I18N("ui.settings.option.vulkan_rtx_pathtracing_off"),
+				BAR.I18N("ui.settings.option.vulkan_rtx_pathtracing_fast"),
+				BAR.I18N("ui.settings.option.vulkan_rtx_pathtracing_quality"),
+			},
+			value = math.max(1, math.min(3, Spring.GetConfigInt("VulkanRTXPathTracing", 0) + 1)),
+			description = BAR.I18N("ui.settings.option.vulkan_rtx_pathtracing_descr"),
+			onload = function(option)
+				option.value = math.max(1, math.min(3, Spring.GetConfigInt("VulkanRTXPathTracing", 0) + 1))
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanRTXPathTracing", math.max(0, math.min(2, value - 1)))
+			end,
+		},
+		{
+			id = "vulkan_recoillights",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_recoillights"),
+			type = "select",
+			options = {
+				BAR.I18N("ui.settings.option.vulkan_recoillights_off"),
+				BAR.I18N("ui.settings.option.vulkan_recoillights_standard"),
+				BAR.I18N("ui.settings.option.vulkan_recoillights_cinematic"),
+			},
+			value = math.max(1, math.min(3, Spring.GetConfigInt("VulkanRecoilLights", 1) + 1)),
+			description = BAR.I18N("ui.settings.option.vulkan_recoillights_descr"),
+			onload = function(option)
+				option.value = math.max(1, math.min(3, Spring.GetConfigInt("VulkanRecoilLights", 1) + 1))
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanRecoilLights", math.max(0, math.min(2, value - 1)))
+			end,
+		},
+		{
+			id = "vulkan_dlss",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_dlss"),
+			type = "select",
+			options = {
+				BAR.I18N("ui.settings.option.vulkan_dlss_off"),
+				BAR.I18N("ui.settings.option.vulkan_dlss_dlaa"),
+				BAR.I18N("ui.settings.option.vulkan_dlss_quality"),
+				BAR.I18N("ui.settings.option.vulkan_dlss_balanced"),
+				BAR.I18N("ui.settings.option.vulkan_dlss_performance"),
+			},
+			value = math.max(1, math.min(5, Spring.GetConfigInt("VulkanDLSS", 0) + 1)),
+			description = BAR.I18N("ui.settings.option.vulkan_dlss_descr"),
+			onload = function(option)
+				option.value = math.max(1, math.min(5, Spring.GetConfigInt("VulkanDLSS", 0) + 1))
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanDLSS", math.max(0, math.min(4, value - 1)))
+			end,
+		},
+		{
+			id = "vulkan_dlss_rr",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_dlss_rr"),
+			type = "bool",
+			value = Spring.GetConfigInt("VulkanDLSSRR", 1) == 1,
+			description = BAR.I18N("ui.settings.option.vulkan_dlss_rr_descr"),
+			onload = function(option)
+				option.value = Spring.GetConfigInt("VulkanDLSSRR", 1) == 1
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanDLSSRR", value and 1 or 0)
+			end,
+		},
+		{
+			id = "vulkan_framegen",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_framegen"),
+			type = "bool",
+			value = Spring.GetConfigInt("VulkanFrameGen", 0) == 1,
+			description = BAR.I18N("ui.settings.option.vulkan_framegen_descr"),
+			onload = function(option)
+				option.value = Spring.GetConfigInt("VulkanFrameGen", 0) == 1
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanFrameGen", value and 1 or 0)
+			end,
+		},
+		{
+			id = "vulkan_neural_textures",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_neural_textures"),
+			type = "select",
+			options = {
+				BAR.I18N("ui.settings.option.vulkan_neural_off"),
+				BAR.I18N("ui.settings.option.vulkan_neural_balanced"),
+				BAR.I18N("ui.settings.option.vulkan_neural_high"),
+				BAR.I18N("ui.settings.option.vulkan_neural_superdetail"),
+			},
+			value = math.max(1, math.min(4, Spring.GetConfigInt("VulkanNeuralTextures", 0) + 1)),
+			description = BAR.I18N("ui.settings.option.vulkan_neural_textures_descr"),
+			onload = function(option)
+				option.value = math.max(1, math.min(4, Spring.GetConfigInt("VulkanNeuralTextures", 0) + 1))
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanNeuralTextures", math.max(0, math.min(3, value - 1)))
+			end,
+		},
+		{
+			id = "vulkan_hdr",
+			parent = "vulkan_renderer",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_hdr"),
+			type = "bool",
+			value = Spring.GetConfigInt("VulkanHDR", 0) == 1,
+			description = BAR.I18N("ui.settings.option.vulkan_hdr_descr"),
+			onload = function(option)
+				option.value = Spring.GetConfigInt("VulkanHDR", 0) == 1
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanHDR", value and 1 or 0)
+				model.applyFilter()
+			end,
+		},
+		{
+			id = "vulkan_hdr_peak_nits",
+			parent = "vulkan_hdr",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanHdrSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_hdr_peak_nits"),
+			type = "slider",
+			min = 300,
+			max = 2000,
+			step = 50,
+			value = math.max(300, math.min(2000, Spring.GetConfigInt("VulkanHDRPeakNits", 1000))),
+			description = BAR.I18N("ui.settings.option.vulkan_hdr_peak_nits_descr"),
+			onload = function(option)
+				option.value = math.max(300, math.min(2000, Spring.GetConfigInt("VulkanHDRPeakNits", 1000)))
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanHDRPeakNits", math.max(300, math.min(2000, math.floor(value + 0.5))))
+			end,
+		},
+		{
+			id = "vulkan_hdr_ui_nits",
+			parent = "vulkan_hdr",
+			group = "gfx",
+			category = types.basic,
+			visible = isVulkanHdrSelected,
+			name = BAR.I18N("ui.settings.option.vulkan_hdr_ui_nits"),
+			type = "slider",
+			min = 80,
+			max = 500,
+			step = 10,
+			value = math.max(80, math.min(500, Spring.GetConfigInt("VulkanHDRUINits", 250))),
+			description = BAR.I18N("ui.settings.option.vulkan_hdr_ui_nits_descr"),
+			onload = function(option)
+				option.value = math.max(80, math.min(500, Spring.GetConfigInt("VulkanHDRUINits", 250)))
+			end,
+			onchange = function(option, value)
+				Spring.SetConfigInt("VulkanHDRUINits", math.max(80, math.min(500, math.floor(value + 0.5))))
 			end,
 		},
 		{
@@ -434,6 +856,37 @@ return function(model)
 					widgetHandler:EnableWidget("Contrast Adaptive Sharpen")
 				end
 				saveOptionValue("Contrast Adaptive Sharpen", "cas", "setSharpness", { "SHARPNESS" }, option.value)
+			end,
+		},
+
+		{
+			id = "color_profile",
+			group = "gfx",
+			category = types.basic,
+			name = BAR.I18N("ui.settings.option.color_profile"),
+			type = "select",
+			configInt = "ColorProfile",
+			options = {
+				BAR.I18N("ui.settings.option.color_profile_default"),
+				BAR.I18N("ui.settings.option.color_profile_vibrant"),
+				BAR.I18N("ui.settings.option.color_profile_cinematic"),
+				BAR.I18N("ui.settings.option.color_profile_tactical"),
+				BAR.I18N("ui.settings.option.color_profile_warm_retro"),
+			},
+			value = math.max(1, math.min(5, Spring.GetConfigInt("ColorProfile", 1))),
+			description = BAR.I18N("ui.settings.option.color_profile_descr"),
+			onload = function(option)
+				option.value = math.max(1, math.min(5, Spring.GetConfigInt("ColorProfile", 1)))
+			end,
+			onchange = function(option, value)
+				local clamped = math.max(1, math.min(5, value))
+				Spring.SetConfigInt("ColorProfile", clamped)
+				if clamped > 1 and not GetWidgetToggleValue("Color Profile") then
+					widgetHandler:EnableWidget("Color Profile")
+				end
+				if WG.colorProfile and WG.colorProfile.setProfile then
+					WG.colorProfile.setProfile(clamped)
+				end
 			end,
 		},
 

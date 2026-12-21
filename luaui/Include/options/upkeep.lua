@@ -79,9 +79,11 @@ local upkeep = {
 	isSinglePlayer = isSinglePlayer,
 	-- the lobby overlay is open: its text boxes take the keyboard
 	chobbyInterface = false --[[@as boolean]],
+	rwsRestorePending = false,
 }
 
 local startScript = VFS.LoadFile("_script.txt")
+upkeep.hasLoadedStartScript = startScript ~= nil
 local rwsBuffer = nil -- reassembly buffer for restart-with-state chunks (save path)
 local rwsRestoreData = nil -- serialised state to send to gadget after restart (restore path)
 local RWS_MSG_CHUNK = 4000
@@ -447,6 +449,7 @@ function upkeep.recvLuaMsg(msg, playerID)
 		return true
 	end
 	if msg == "rws:clear" then
+		upkeep.rwsRestorePending = false
 		local f = io.open("LuaUI/Config/restart_state.lua", "w")
 		if f then
 			f:close()
@@ -523,6 +526,7 @@ function upkeep.initialize(widget)
 		f:close()
 		if content and content ~= "" then
 			rwsRestoreData = content
+			upkeep.rwsRestorePending = true
 		end
 		-- Clear the file immediately so we don't restore again on the next restart
 		local fc = io.open(RWS_FILE, "w")

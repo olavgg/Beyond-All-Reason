@@ -128,6 +128,8 @@ local look = {
 	stripFillTop = { 0, 0, 0, 0.12 },
 	-- a row that does something when clicked lights up green
 	clickRow = { 0.5, 1, 0.25 },
+	restartButton = { 0.55, 0.16, 0.14, 0.9 },
+	restartButtonTop = { 0.72, 0.24, 0.20, 0.9 },
 	controlHover = { 0.5, 0.5, 0.5, 0.22 },
 	controlHoverTop = { 1, 1, 1, 0.22 },
 	presetRow = { 0, 0, 0, 0.15 },
@@ -1308,8 +1310,21 @@ function drawControl.color(row, x1, right, _, top, bottom)
 	return sx1
 end
 
--- a row that does something when clicked is a button across its whole width
-function drawControl.click(row, _, right)
+-- a row that does something when clicked is a button across its whole width (with a button box when buttonText is set)
+function drawControl.click(row, x1, right, cy, top, bottom)
+	local buttonText = row.option.buttonText
+	if buttonText then
+		local inset = math.floor(metrics.rowHeight * 0.12)
+		local r = { x1, bottom + inset, right, top - inset }
+		row.control = r
+		RectRound(r[1], r[2], r[3], r[4], metrics.csSmall, 1, 1, 1, 1, look.restartButton, look.restartButtonTop)
+		UiSelector(r[1], r[2], r[3], r[4])
+		local shown = text.fit(font, buttonText, r[3] - r[1] - metrics.rowPad * 2, metrics.controlFs)
+		local textW = math.floor(font:GetTextWidth(shown) * metrics.controlFs)
+		local textX = r[1] + math.floor((r[3] - r[1] - textW) * 0.5)
+		font:Print(look.groupSelected .. shown, textX, cy, metrics.controlFs, "ov")
+		return r[1]
+	end
 	row.control = row.hover
 	return right
 end
