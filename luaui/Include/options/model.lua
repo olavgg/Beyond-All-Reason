@@ -73,6 +73,9 @@ end
 model.sliderRange = sliderRange
 
 local function showOption(option)
+	if option.visible and not option.visible(option) then
+		return false
+	end
 	if
 		not option.category
 		or option.category == types.basic
@@ -412,7 +415,7 @@ local function applyFilter()
 		local primary, secondary = { "", "" }, { "", "" }
 
 		for i, option in ipairs(model.allOptions) do
-			if option.name and option.name ~= "" and option.type then
+			if option.name and option.name ~= "" and option.type and (not option.visible or option.visible(option)) then
 				local lowerId = string.lower(option.id)
 				local lowerDesc = option.description and option.description ~= "" and string.lower(option.description)
 					or ""
@@ -629,6 +632,7 @@ local function init()
 	-- prefix: shown ahead of the name, which then takes the sub-option color
 	-- compact: a plain toggle that shares a line with the ones beside it
 	-- available: false leaves the row out
+	-- visible: optional predicate(option) -> bool; false hides the row dynamically
 	-- widgetConfig, configInt, configFloat: where the value lives, see readBoundValue
 	model.options = {}
 	for _, rows in ipairs(tabRows) do

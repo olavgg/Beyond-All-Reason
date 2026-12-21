@@ -69,6 +69,7 @@ local glDepthTest = gl.DepthTest
 local glColorMask = gl.ColorMask
 local glCulling = gl.Culling
 local GL_ALWAYS = GL.ALWAYS
+local GL_LEQUAL = GL.LEQUAL
 local GL_NOTEQUAL = GL.NOTEQUAL
 local GL_KEEP = GL.KEEP
 local GL_REPLACE = GL.REPLACE
@@ -263,7 +264,7 @@ local function DrawSelections(selectionVBO, shader, depthTest)
 		shader:SetUniform("transparency", opacity)
 		shader:SetUniform("teamcolorization", teamcolorOpacity)
 	end
-	glDepthTest(depthTest) -- One really interesting thing is that the depth test does not seem to be obeyed within DrawWorldPreUnit
+	glDepthTest(depthTest and GL_LEQUAL or false) -- One really interesting thing is that the depth test does not seem to be obeyed within DrawWorldPreUnit
 
 	-- Fill, marking stencil bit 0: NOTEQUAL ensures that overlapping transparent fragments dont get written multiple times
 	glStencilFunc(GL_NOTEQUAL, 1, 1)
