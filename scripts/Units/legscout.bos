@@ -196,7 +196,7 @@ Killed(severity, corpsetype)
 		corpsetype = 1 ;
 		explode body type BITMAPONLY | NOHEATCLOUD;
 		explode mount type BITMAPONLY | NOHEATCLOUD;
-		explode gun type FIRE | SMOKE | FALL | SHATTER | NOHEATCLOUD;
+		explode gun type FIRE | SMOKE | FALL | NOHEATCLOUD;
 		return(corpsetype);
 	}
 	if( severity <= 50 )
@@ -204,7 +204,7 @@ Killed(severity, corpsetype)
 		corpsetype = 2 ;
 		explode body type BITMAPONLY | NOHEATCLOUD;
 		explode mount type FIRE | SMOKE | FALL | NOHEATCLOUD;
-		explode gun type FIRE | SMOKE | FALL | SHATTER | NOHEATCLOUD;
+		explode gun type FIRE | SMOKE | FALL | NOHEATCLOUD;
 		return(corpsetype);
 	}
 	if( severity <= 99 )
@@ -212,12 +212,12 @@ Killed(severity, corpsetype)
 		corpsetype = 3 ;
 		explode body type FIRE | SMOKE | FALL | NOHEATCLOUD;
 		explode mount type EXPLODE_ON_HIT | FIRE | SMOKE | FALL | NOHEATCLOUD;
-		explode gun type EXPLODE_ON_HIT | SMOKE | FALL | SHATTER | NOHEATCLOUD;
+		explode gun type EXPLODE_ON_HIT | SMOKE | FALL | NOHEATCLOUD;
 		return(corpsetype);
 	}
 	corpsetype = 3 ;
 		explode body type EXPLODE_ON_HIT | FIRE | SMOKE | FALL | NOHEATCLOUD;
 		explode mount type EXPLODE_ON_HIT | FIRE | SMOKE | FALL | NOHEATCLOUD;
-		explode gun type EXPLODE_ON_HIT | FIRE | SMOKE | FALL | SHATTER | NOHEATCLOUD;
+		explode gun type EXPLODE_ON_HIT | FIRE | SMOKE | FALL | NOHEATCLOUD;
 	return corpsetype;
 }
