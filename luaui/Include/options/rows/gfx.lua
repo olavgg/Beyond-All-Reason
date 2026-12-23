@@ -43,6 +43,27 @@ return function(model)
 		return isVulkanSupported() and Spring.GetConfigInt("VulkanRenderer", 0) == 1
 	end
 
+	local function isPathTracing()
+		return Spring.GetConfigInt("VulkanRTXPathTracing", 0) > 0 and Spring.GetConfigInt("VulkanQuality", 3) > 0
+	end
+
+	-- Path tracing replaces these effects: the engine refuses their shaders while it is on.
+	local deferredWidgets = { "Deferred rendering GL4", "Bloom Shader Deferred", "Outline Shader GL4", "SSAO" }
+
+	local function setVulkanConfig(key, value)
+		local wasPathTracing = isPathTracing()
+		Spring.SetConfigInt(key, value)
+		if not isVulkanRunning() or isPathTracing() == wasPathTracing then
+			return
+		end
+		for _, name in ipairs(deferredWidgets) do
+			if GetWidgetToggleValue(name) then
+				widgetHandler:RemoveWidget(widgetHandler:FindWidget(name))
+				widgetHandler:EnableWidget(name)
+			end
+		end
+	end
+
 	local function parseTopLevelGameScriptFields(script)
 		if type(script) ~= "string" or script == "" then
 			return nil
@@ -364,7 +385,7 @@ return function(model)
 				option.value = math.max(1, math.min(4, Spring.GetConfigInt("VulkanQuality", 3) + 1))
 			end,
 			onchange = function(option, value)
-				Spring.SetConfigInt("VulkanQuality", math.max(0, math.min(3, value - 1)))
+				setVulkanConfig("VulkanQuality", math.max(0, math.min(3, value - 1)))
 			end,
 		},
 		{
@@ -420,7 +441,7 @@ return function(model)
 				option.value = math.max(1, math.min(3, Spring.GetConfigInt("VulkanRTXPathTracing", 0) + 1))
 			end,
 			onchange = function(option, value)
-				Spring.SetConfigInt("VulkanRTXPathTracing", math.max(0, math.min(2, value - 1)))
+				setVulkanConfig("VulkanRTXPathTracing", math.max(0, math.min(2, value - 1)))
 			end,
 		},
 		{
