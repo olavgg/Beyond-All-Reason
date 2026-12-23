@@ -1199,6 +1199,13 @@ local function applyPaste(targetX, targetZ)
 	applyLights()
 	applyWeather()
 
+	-- not every layer goes through a tool that reports its edits
+	---@type table?
+	local mp = WG.MapProject
+	if mp and mp.markDirty then
+		mp.markDirty("clone")
+	end
+
 	spEcho("[Clone Tool] Paste applied" .. heapNote(heapGC, heapAlloc))
 end
 

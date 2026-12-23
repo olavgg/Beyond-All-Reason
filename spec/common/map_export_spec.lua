@@ -182,6 +182,25 @@ describe("map_export", function()
 			assert.are.same({ minheight = -50, maxheight = 400 }, mapinfo.smf)
 		end)
 
+		it("gives a map without its own rules a tide", function()
+			assert.is_true(archiveTable(fs, "mapinfo.lua").tidalstrength > 0)
+		end)
+
+		it("keeps the rules of the compiled map a project comes from", function()
+			local manifest = fs.files["p/project.lua"]:gsub(
+				"extractor_radius = 80,",
+				"%0 rules = { tidal = 0, wind_min = 2, wind_max = 12, gravity = 110, hardness = 300 },"
+			)
+			local compiled = project({ ["p/project.lua"] = manifest })
+			run(compiled)
+			local mapinfo = archiveTable(compiled, "mapinfo.lua")
+			assert.are.equal(0, mapinfo.tidalstrength)
+			assert.are.equal(110, mapinfo.gravity)
+			assert.are.equal(300, mapinfo.maphardness)
+			assert.are.equal(2, mapinfo.atmosphere.minwind)
+			assert.are.equal(12, mapinfo.atmosphere.maxwind)
+		end)
+
 		it("writes the environment into mapinfo", function()
 			local mapinfo = archiveTable(fs, "mapinfo.lua")
 			assert.are.same({ 0.4, 0.5, -0.7, 0.8 }, mapinfo.lighting.sundir)
@@ -317,6 +336,21 @@ describe("map_export", function()
 		assert.is_truthy(fs.files["o/compile/compile.json"]:find('"dds"', 1, true))
 		assert.are.equal("tileset_flat_detail.png", mapinfo.resources.splatdetailtex)
 		assert.are.equal("\137PNG", fs.files["o/archive/maps/tileset_flat_detail.png"]:sub(1, 4))
+	end)
+
+	it("leaves the pictures of the ground to a caller that has them", function()
+		local fs = project({ ["p/diffuse/sq_0_0.png"] = "GROUND", ["p/splat.png"] = "SPLAT" })
+		fs.files["p/project.lua"] = fs.files["p/project.lua"]:gsub(
+			"sections = {",
+			'sections = {\n\t\tdiffuse = { dir = "diffuse/" },\n\t\tsplat = { file = "splat.png" },'
+		)
+		assert.are.equal(1, #run(fs).compile.diffuse.squares)
+
+		local report = run(fs, { ownPictures = true, name = "Own", version = "1" })
+		assert.is_true(report.ok)
+		assert.is_nil(report.compile.diffuse.squares)
+		assert.are.equal("SPLAT", fs.files["o/archive/maps/own_1_splat.png"])
+		assert.are.equal("own_1_splat.png", archiveTable(fs, "mapinfo.lua").resources.splatdistrtex)
 	end)
 
 	it("reports a skybox it cannot find", function()

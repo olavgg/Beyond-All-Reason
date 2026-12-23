@@ -3287,6 +3287,25 @@ local function doImportHeightmapRead()
 					-- through the placements and sampled on the old map. Ground no
 					-- placement covers takes fill_height or clamps to the border, so a
 					-- nudged edge continues the land.
+					local srcW, srcH = importT[1].srcW, importT[1].srcH
+					local snap = 0.01 -- pixels; float32 leaves positions on a pixel slightly beside it
+					local function sample(sx, sz)
+						local fx = math.clamp(sx / srcW * (pw - 1), 0, pw - 1)
+						local fy = math.clamp(sz / srcH * (ph - 1), 0, ph - 1)
+						local x0 = floor(fx + snap)
+						local y0 = floor(fy + snap)
+						local tx = fx - x0 > snap and fx - x0 or 0
+						local ty = fy - y0 > snap and fy - y0 or 0
+						local x1 = (x0 + 1 < pw) and (x0 + 1) or (pw - 1)
+						local y1 = (y0 + 1 < ph) and (y0 + 1) or (ph - 1)
+						local g00 = gray[y0 * pw + x0 + 1]
+						local g10 = gray[y0 * pw + x1 + 1]
+						local g01 = gray[y1 * pw + x0 + 1]
+						local g11 = gray[y1 * pw + x1 + 1]
+						local g0 = g00 + (g10 - g00) * tx
+						local g1 = g01 + (g11 - g01) * tx
+						return minH + (g0 + (g1 - g0) * ty) * heightRange
+					end
 					for px = 1, w do
 						local col = {}
 						local wx = (px - 1) * squareSize
@@ -3307,31 +3326,10 @@ local function doImportHeightmapRead()
 							if importFill and not covered then
 								col[py] = importFill
 							else
-								local fx = sxE / T.srcW * (pw - 1)
-								local fy = szE / T.srcH * (ph - 1)
-								if fx < 0 then
-									fx = 0
-								elseif fx > pw - 1 then
-									fx = pw - 1
+								col[py] = sample(sxE, szE)
+								if T.evenSeam then
+									col[py] = col[py] + T:seamCorrection(sxE, szE, sample)
 								end
-								if fy < 0 then
-									fy = 0
-								elseif fy > ph - 1 then
-									fy = ph - 1
-								end
-								local x0 = floor(fx)
-								local y0 = floor(fy)
-								local x1 = (x0 + 1 < pw) and (x0 + 1) or (pw - 1)
-								local y1 = (y0 + 1 < ph) and (y0 + 1) or (ph - 1)
-								local tx = fx - x0
-								local ty = fy - y0
-								local g00 = gray[y0 * pw + x0 + 1]
-								local g10 = gray[y0 * pw + x1 + 1]
-								local g01 = gray[y1 * pw + x0 + 1]
-								local g11 = gray[y1 * pw + x1 + 1]
-								local g0 = g00 + (g10 - g00) * tx
-								local g1 = g01 + (g11 - g01) * tx
-								col[py] = minH + (g0 + (g1 - g0) * ty) * heightRange
 							end
 						end
 						columns[px] = col
@@ -3693,6 +3691,9 @@ function widget:Initialize()
 			pendingImportFile = filename
 			return true
 		end,
+		---Sends a whole heightmap to the game, spread over the next frames; `getImportStatus` tells when it is out.
+		---Takes columns where columns[i][k] is the height at x = (i - 1) * squareSize, z = (k - 1) * squareSize.
+		importHeights = extraState._newmapApplyHeights,
 		setMode = setMode,
 		setShape = setShape,
 		---Shared edge-extended cursor for the sub-tool painters (splat, diffuse, grass, features, ...): returns wx, wz, and fade for the given brush radius.

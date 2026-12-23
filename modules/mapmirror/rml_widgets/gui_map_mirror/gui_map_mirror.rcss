@@ -1,0 +1,36 @@
+.mm-window {
+	left: 4vw;
+	top: 30vh;
+	width: 400dp;
+}
+
+.mm-side {
+	width: 130dp;
+	height: 34dp;
+	line-height: 34dp;
+}
+
+.mm-side.mm-off,
+.mm-side.mm-off:hover {
+	background-color: #ffffff08;
+	color: #6b7280;
+	cursor: default;
+}
+
+.mm-copy {
+	width: 196dp;
+}
+
+.mm-explain {
+	height: 34dp;
+	line-height: 17dp;
+}
+
+.mm-warn,
+.mm-warn:hover {
+	background-color: #a83232;
+}
+
+.mm-stage {
+	width: 400dp;
+}

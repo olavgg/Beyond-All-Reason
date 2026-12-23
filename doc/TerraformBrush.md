@@ -24,7 +24,7 @@ The panel is one window with a header and folding sections. Click a section titl
 | Pause | Stops every editor tool and hands the keyboard and mouse back to the game. Click again (or any mode button) to resume |
 | Eye (Focus mode) | Hides the game interface the way F5 does, but keeps the editor, its brush preview and overlays working. Click again, close the panel or press F5 to bring the interface back |
 | X | Closes the editor |
-| Folder (FILE) | New Map..., Save, Save As..., Open Project..., Export Map... |
+| Folder (FILE) | New Map..., Generate World..., Mirror Map..., Save, Save As..., Play this Map..., Open Project..., Export Map... |
 | Map Labels | Shows the map comments and opens the Map Labels window |
 | Camera | Opens the Capture window |
 | Speaker | Turns the panel's sounds on or off |
@@ -79,8 +79,11 @@ A **project** is the whole map in one folder: terrain, paint, metal, features, u
 | FILE menu | Shortcut | What it does |
 |---|---|---|
 | New Map... | | Opens the New Map window (see [New Map](#new-map)) |
+| Generate World... | | Opens the World Generator (see [World Generator](#world-generator)) |
+| Mirror Map... | | Makes one side of the map from the other (see [Mirror Map](#mirror-map)) |
 | Save | Ctrl+S | Saves into the project you opened or last saved. The menu item names it |
 | Save As... | Ctrl+Shift+S | Saves under a new name or into another folder |
+| Play this Map... | | Checks the map, builds the finished map file and starts a game on it (see below) |
 | Open Project... | Ctrl+O | Opens the Projects window |
 | Export Map... | | Writes the saved project as the files of a map archive (see below) |
 
@@ -92,11 +95,23 @@ Opening a project restarts the game onto a blank map of the project's size and t
 
 **Save As window.** The same browser with a NAME box. Click a folder to save into it; the summary says whether the save creates a project or writes over one. The **Units loadout** switch saves every unit's position and team with the project. Plain Save keeps whatever the project already had.
 
-**Unsaved changes.** The editor knows when the map has changed since the last save. Opening another project, New Map and the top bar's Quit ask first: save, don't save, or cancel. The game window's own close button cannot be caught; autosave covers that case.
+**Unsaved changes.** The editor knows when the map has changed since the last save. Opening another project, New Map, a generated world of another size and the top bar's Quit ask first: save, don't save, or cancel. The game window's own close button cannot be caught; autosave covers that case.
 
 **Autosave** (Settings > General, on by default). While the open project, or a New Map canvas, has unsaved changes, a snapshot is saved every 10 minutes into `MapProjects/_autosave/` as `<project>-YYYYMMDDHHMM`. Snapshots list only under the Autosaves chip of the Projects window. Opening one makes its project the Save target again. Old snapshots are deleted after 3 days, except the newest one of each project, which is kept for 10 days. All three numbers can be changed in Settings.
 
 **Team Sync** (Settings > General, off by default) shows the BAR campaign team's private map library in the Projects and Save As windows. It needs access to the team's private repository; leave it off otherwise. The team's workflow is documented in the library repository.
+
+**Play this Map window.** Turns the open map into a finished map file and starts a game on it, without any program outside the game. The map gets the name of its project, and the project is saved first; a map without a project gets one, named after the generated world.
+
+| Control | What it does |
+|---|---|
+| Version | Part of the name of the map. Building the same version again replaces its file. Players need the same file, so a map that others already have needs a new number. The version goes up by itself when the file was built with Build and play, or when another project made it |
+| MAP CHECK | What would spoil a game: no start positions, starts under water, on steep ground, with little metal or cut off from the others, sides with less metal than others, ground that slows units on the map the project came from, which the new map leaves out |
+| OPPONENTS | Alone, or AI players on all other start positions: half of the starts are on your side |
+| Build and play | Builds the map and leaves the editor for a game on it. Open the project again to go on editing |
+| Only build the map file | Builds the map and stays in the editor |
+
+The file is `maps/<name>_<version>.sdz` in the data folder, ready to be shared. The first build takes longest, because the first save writes every painted ground square.
 
 **Export Map window.** Writes the open project as the files of a map archive, for a map that plays without the editor. Give the map a name and a version, then EXPORT. Unsaved changes are saved first: the export reads the saved project. The output goes to `Terraform Brush/Exports/<name>_<version>/` in the data folder, and COPY PATH puts that folder on the clipboard. `/mapproject export [version] [project]` does the same from the console.
 
@@ -108,7 +123,7 @@ Opening a project restarts the game onto a blank map of the project's size and t
 
 A map carries data only: feature models, decal textures, CEGs and the tileset's textures come from the game. Units stay out (they belong to a mission), and so do map comments. The same export runs without the game: `lua5.1 tools/map_export/export.lua <project folder> <output folder> --name <name> --version <version>`, which is how a build workflow turns a projects repository into maps. Exporting again replaces the previous export of the same name and version.
 
-**Compile step.** The game cannot write the binary map files, so one command outside it finishes the map: `python tools/map_export/compile_map.py "<export folder>"` (Python 3 with numpy and Pillow). It writes `archive/maps/<name>_<version>.smf` and `.smt` (height, metal, minimap and a ground texture: the captured diffuse squares, else the minimap stretched to full size) and packs `archive/` into `<name>_<version>.sd7` next to it, with 7-Zip, or a `.sdz` when 7-Zip is missing. `compile_report.txt` says what went in. Copy the `.sd7` into the `maps` folder to play it. Until the game reads the new `mapconfig/` files, such a map shows its height, water, metal, splats, start positions, fog and grass, but not its features, lights, decals, weather or tileset look.
+**Compile step.** Play this Map does all of this in the game. For an export, one command outside the game finishes the map: `python tools/map_export/compile_map.py "<export folder>"` (Python 3 with numpy and Pillow). It writes `archive/maps/<name>_<version>.smf` and `.smt` (height, metal, minimap and a ground texture: the captured diffuse squares, else the minimap stretched to full size) and packs `archive/` into `<name>_<version>.sd7` next to it, with 7-Zip, or a `.sdz` when 7-Zip is missing. `compile_report.txt` says what went in. Copy the `.sd7` into the `maps` folder to play it.
 
 ## Sculpting
 
@@ -517,6 +532,42 @@ FILE > New Map... creates a fresh map and restarts the game onto it. Unsaved cha
 | SPLAT SET | Detail textures for the canvas |
 | ENVIRONMENT | Sky, light and water to start with |
 | CREATE & RELOAD | Makes the map |
+
+### World Generator
+
+FILE > Generate World... builds a whole map to work further on: ground with erosion, start positions with room for a base, metal spots, vents, trees and rocks, painted ground, light and water. The picture shows the world before it is made, and every change of a setting redraws it.
+
+| Control | What it does |
+|---|---|
+| Another one | Same settings, another seed |
+| Surprise me | Picks the landscape, the world, the sliders and the seed |
+| MAP SIZE | The size of the open map generates on it. Any other size restarts the game onto a new map |
+| LANDSCAPE | Hills, Mountains, Canyons, Highlands, River, Islands, Atoll, Craters or Volcano. Each sets the sliders to fitting values |
+| WORLD | Ground colours, plants and rocks, light and water |
+| SHAPE | Height, Detail, Landform size, Cliffs, Water, Sea around the edge, Erosion, Metal, Trees and rocks |
+| SIDES | Which parts of the map mirror each other, and the players on each side |
+
+Generating replaces everything on the open map: ground, paint, metal, features, start positions and boxes, units, decals, lights, weather, grass and map comments. In a normal game the units stay, as it would end without them. It asks first when the map is not empty, and undo cannot bring the old map back, so save before. The same settings, seed and size always give the same world.
+
+Afterwards every tool works on the result as on any other map. The painted ground belongs to [DIFFUSE](#diffuse) and is saved with the project.
+
+### Mirror Map
+
+FILE > Mirror Map... makes one side of the map from the other, for maps where no side has an advantage. Work on one side only, then let this window build the opponent's. While it is open, a line on the map shows where the sides meet and stripes cover the side that is replaced.
+
+| Control | What it does |
+|---|---|
+| FINISHED SIDE | The side to keep. North, South, West and East cut the map in halves, the corners cut it from corner to corner. Corners need a map that is as wide as it is deep |
+| A mirror image | Reflects the finished side across the line. Left and right are swapped for the opponent |
+| A half turn | Turns the finished side half way round. Left and right are the same for both, but the ground at the line has to fit its own other end: heights are evened out within 512 elmos of it, paint is not |
+| Mirror the map | Asks for a second click, then replaces the striped side |
+| Take back the last mirror | Brings back the map from before the mirror, until a world is generated, another project is opened, or the game or its interface (LuaUI) restarts |
+
+Everything on the map takes part: ground, paint, metal, features, start positions and boxes, units, decals, lights, weather and grass. Copied starts and boxes go onto new ally teams, copied units onto the opposing team (0 and 1, 2 and 3). What stands on the line of a mirror image is kept once, as is what stands in the middle of a half turn, and a unit there goes to neither side: it belongs to Gaia and has no mission team. Anywhere else on the line of a half turn it stands at both ends of the line. Map comments stay as they are.
+
+Mirroring twice, first one half and then the other way across, gives four equal quarters. On a finished map that was not made with the editor the game restarts for it, as with MAP TRANSFORM. Undo cannot go back past a mirror, and the project file only changes with the next save.
+
+The map has to be between 4 and 32 map units on each side. Do not work on the map until the progress bar is gone. While the map is read and copied, the mirror stops when it notices a change, and the map stays as it is, with the change. A change made while the map is rebuilt can be lost.
 
 ## Instruments and overlays
 

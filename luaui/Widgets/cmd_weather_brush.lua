@@ -672,6 +672,15 @@ local FADE_OUT_SECONDS = 8 -- seconds to ramp from full count down to 0
 -- without piling particles on top of each other.
 local ESTIMATED_PARTICLE_LIFETIME_S = 10 -- conservative CEG lifetime guess
 
+-- The project has unsaved changes.
+local function markDirty()
+	---@type table?
+	local mp = WG.MapProject
+	if mp and mp.markDirty then
+		mp.markDirty("weather")
+	end
+end
+
 local function addPersistentSpawner(cegs, cx, cz, radius, count, shape, angleDeg, durationSeconds, cegLifetimeS)
 	local frameRate = Game.gameSpeed
 	local startFrame = GetGameFrame()
@@ -711,6 +720,7 @@ local function addPersistentSpawner(cegs, cx, cz, radius, count, shape, angleDeg
 		spawnCycles = 0,
 		saturationCycles = saturationCycles,
 	}
+	markDirty()
 	return id
 end
 
@@ -723,6 +733,7 @@ local function removePersistentSpawnersInArea(cx, cz, radius, shape, angleDeg, l
 	end
 	for _, id in ipairs(toRemove) do
 		wb.persistentSpawners[id] = nil
+		markDirty()
 	end
 	return #toRemove
 end
@@ -1038,6 +1049,7 @@ local function clearAllPersistent()
 	wb.persistentSpawners = {}
 	wb.nextSpawnerId = 1
 	if count > 0 then
+		markDirty()
 		Echo("[Weather Brush] Cleared " .. count .. " persistent effect(s)")
 	end
 end

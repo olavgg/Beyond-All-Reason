@@ -313,9 +313,16 @@ local function pickRandomTexture()
 	return dp.selectedDecals[random(1, n)]
 end
 
-local function applyDecal(tex, wx, wz, sizeX, sizeZ, rotRad)
+---@param look { alpha: number?, tint: number[]?, align: boolean? }? The brush settings stand in for what is missing.
+local function applyDecal(tex, wx, wz, sizeX, sizeZ, rotRad, look)
 	if not CreateGroundDecal then
 		return nil
+	end
+	local alpha = look and look.alpha or dp.alpha
+	local tint = look and look.tint or { dp.tintR, dp.tintG, dp.tintB, dp.tintA }
+	local align = dp.alignToNormal
+	if look and look.align ~= nil then
+		align = look.align
 	end
 	local id = CreateGroundDecal()
 	if not id then
@@ -331,12 +338,12 @@ local function applyDecal(tex, wx, wz, sizeX, sizeZ, rotRad)
 	SetGroundDecalPosAndDims(id, wx, wz, sizeX, sizeZ)
 	SetGroundDecalRotation(id, rotRad)
 	if SetGroundDecalAlpha then
-		SetGroundDecalAlpha(id, dp.alpha, 0)
+		SetGroundDecalAlpha(id, alpha, 0)
 	end
 	if SetGroundDecalTint then
-		SetGroundDecalTint(id, dp.tintR, dp.tintG, dp.tintB, dp.tintA)
+		SetGroundDecalTint(id, tint[1], tint[2], tint[3], tint[4])
 	end
-	if dp.alignToNormal and SetGroundDecalNormal then
+	if align and SetGroundDecalNormal then
 		SetGroundDecalNormal(id, 0, 0, 0)
 	end
 	dp.projectIDs[id] = true
@@ -347,23 +354,27 @@ local function applyDecal(tex, wx, wz, sizeX, sizeZ, rotRad)
 		sx = sizeX,
 		sz = sizeZ,
 		rot = rotRad,
-		alpha = dp.alpha,
-		tint = { dp.tintR, dp.tintG, dp.tintB, dp.tintA },
-		align = dp.alignToNormal,
+		alpha = alpha,
+		tint = tint,
+		align = align,
 	}
 	return id
+end
+
+-- The project has unsaved changes.
+local function markDirty()
+	---@type table?
+	local mp = WG.MapProject
+	if mp and mp.markDirty then
+		mp.markDirty("decals")
+	end
 end
 
 local function pushUndoBatch(ids)
 	if #ids == 0 then
 		return
 	end
-	-- Every decal edit passes here: the project has unsaved changes.
-	---@type table?
-	local mp = WG.MapProject
-	if mp and mp.markDirty then
-		mp.markDirty("decals")
-	end
+	markDirty()
 	dp.redoStack = {}
 	dp.undoStack[#dp.undoStack + 1] = { decalIDs = ids }
 	while #dp.undoStack > MAX_UNDO do
@@ -437,6 +448,7 @@ local function placeRemove(cx, cz)
 			if ddx * ddx + ddz * ddz <= r2 then
 				if DestroyGroundDecal(id) then
 					dp.projectIDs[id] = nil
+					markDirty()
 				end
 			end
 		end
@@ -487,11 +499,7 @@ local function decalUndo()
 	dp.redoStack[#dp.redoStack + 1] = { specs = specs }
 	dp.undoCount = #dp.undoStack
 	dp.redoCount = #dp.redoStack
-	---@type table?
-	local mp = WG.MapProject
-	if mp and mp.markDirty then
-		mp.markDirty("decals")
-	end
+	markDirty()
 end
 
 -- Makes an undone batch again, with the alpha, tint and alignment it had
@@ -501,23 +509,22 @@ local function decalRedo()
 		return
 	end
 	dp.redoStack[#dp.redoStack] = nil
-	local saved = { dp.alpha, dp.tintR, dp.tintG, dp.tintB, dp.tintA, dp.alignToNormal }
 	local ids = {}
 	for _, s in ipairs(entry.specs) do
-		dp.alpha, dp.alignToNormal = s.alpha, s.align
-		dp.tintR, dp.tintG, dp.tintB, dp.tintA = s.tint[1], s.tint[2], s.tint[3], s.tint[4]
-		ids[#ids + 1] = applyDecal(s.tex, s.x, s.z, s.sx, s.sz, s.rot)
+		ids[#ids + 1] = applyDecal(s.tex, s.x, s.z, s.sx, s.sz, s.rot, s)
 	end
-	dp.alpha, dp.tintR, dp.tintG, dp.tintB, dp.tintA, dp.alignToNormal =
-		saved[1], saved[2], saved[3], saved[4], saved[5], saved[6]
 	dp.undoStack[#dp.undoStack + 1] = { decalIDs = ids }
 	dp.undoCount = #dp.undoStack
 	dp.redoCount = #dp.redoStack
-	---@type table?
-	local mp = WG.MapProject
-	if mp and mp.markDirty then
-		mp.markDirty("decals")
-	end
+	markDirty()
+end
+
+-- For when the ground the decals lie on is replaced
+local function forgetHistory()
+	dp.undoStack = {}
+	dp.redoStack = {}
+	dp.undoCount = 0
+	dp.redoCount = 0
 end
 
 local function decalClearAll()
@@ -532,10 +539,10 @@ local function decalClearAll()
 	end
 	dp.projectIDs = {}
 	dp.specs = {}
-	dp.undoStack = {}
-	dp.redoStack = {}
-	dp.undoCount = 0
-	dp.redoCount = 0
+	forgetHistory()
+	if n > 0 then
+		markDirty()
+	end
 	Echo("[Decal Placer] Cleared " .. n .. " decal(s)")
 end
 
@@ -712,6 +719,23 @@ local function decalSave()
 	Echo("[Decal Placer] Saved " .. n .. " decals to " .. filename)
 end
 
+-- How a placed decal looks. The engine keeps no more than eight bits of a tint, so it is only
+-- asked for decals placed before a /luaui reload.
+local function lookFields(id)
+	local spec = dp.specs[id]
+	local alpha = spec and spec.alpha or Spring.GetGroundDecalAlpha(id)
+	local tint = spec and spec.tint or { Spring.GetGroundDecalTint(id) }
+	return string.format(
+		"alpha=%.3f, tint={%.3f, %.3f, %.3f, %.3f}, align=%s",
+		alpha,
+		tint[1],
+		tint[2],
+		tint[3],
+		tint[4],
+		tostring(not spec or spec.align)
+	)
+end
+
 -- Project save: only decals this tool placed (dp.projectIDs), stable order, no
 -- timestamp, so repeated saves of one scene match byte for byte (project files
 -- live in git). Returns the decal count written, or nil on error.
@@ -734,13 +758,14 @@ local function decalSaveProject(explicitPath)
 			local tex = Spring.GetGroundDecalTexture and Spring.GetGroundDecalTexture(id, true) or ""
 			if dx and tex and tex ~= "" then
 				lines[#lines + 1] = string.format(
-					"\t{tex=%q, x=%.1f, z=%.1f, sx=%.1f, sz=%.1f, rot=%.4f},",
+					"\t{tex=%q, x=%.1f, z=%.1f, sx=%.1f, sz=%.1f, rot=%.4f, %s},",
 					tex,
 					dx,
 					dz,
 					sx or 64,
 					sz or 64,
-					rot
+					rot,
+					lookFields(id)
 				)
 			end
 		end
@@ -794,7 +819,7 @@ local function decalLoad(filename)
 	local placed = {}
 	for _, d in ipairs(data) do
 		if d.tex and d.x and d.z then
-			local id = applyDecal(d.tex, d.x, d.z, d.sx or 64, d.sz or 64, d.rot or 0)
+			local id = applyDecal(d.tex, d.x, d.z, d.sx or 64, d.sz or 64, d.rot or 0, d)
 			if id then
 				placed[#placed + 1] = id
 			end
@@ -873,6 +898,7 @@ function widget:Initialize()
 		undo = decalUndo,
 		redo = decalRedo,
 		clearAll = decalClearAll,
+		forgetHistory = forgetHistory,
 		save = decalSave,
 		saveProject = decalSaveProject,
 		load = decalLoad,

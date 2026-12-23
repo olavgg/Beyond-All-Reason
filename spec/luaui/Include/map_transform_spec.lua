@@ -295,3 +295,172 @@ describe("world pattern frame", function()
 		assert.is_true(MapTransform.isIdentityFrame(f[1], f[2], f[3], f[4], f[5], f[6]))
 	end)
 end)
+
+describe("mirroring one half", function()
+	local SIZE = 8192
+	local HALVES = { "w", "e", "n", "s", "nw", "ne", "sw", "se" }
+	-- a place well inside each half
+	local INSIDE = {
+		w = { 1000, 3000 },
+		e = { 7000, 3000 },
+		n = { 3000, 1000 },
+		s = { 3000, 7000 },
+		nw = { 1000, 3000 },
+		ne = { 7000, 3000 },
+		sw = { 1000, 5000 },
+		se = { 7000, 5000 },
+	}
+
+	local function placements(half, copy)
+		local plan = assert(MapTransform.mirrorPlan(half, copy, SIZE, SIZE))
+		return MapTransform.new(plan[1], SIZE, SIZE, SIZE, SIZE), MapTransform.new(plan[2], SIZE, SIZE, SIZE, SIZE)
+	end
+
+	-- across the seam, written out per half
+	local MIRRORED = {
+		w = function(x, z)
+			return SIZE - x, z
+		end,
+		n = function(x, z)
+			return x, SIZE - z
+		end,
+		nw = function(x, z)
+			return SIZE - z, SIZE - x
+		end,
+		ne = function(x, z)
+			return z, x
+		end,
+	}
+	MIRRORED.e, MIRRORED.s, MIRRORED.se, MIRRORED.sw = MIRRORED.w, MIRRORED.n, MIRRORED.nw, MIRRORED.ne
+
+	it("reflects every half across its seam", function()
+		for _, half in ipairs(HALVES) do
+			local own, copy = placements(half, "mirror")
+			local x, z = INSIDE[half][1], INSIDE[half][2]
+			local ownX, ownZ, ownInside = own:srcToDst(x, z)
+			assert.are.same({ x, z, true }, { ownX, ownZ, ownInside }, half)
+			local copyX, copyZ, copyInside = copy:srcToDst(x, z)
+			local wantedX, wantedZ = MIRRORED[half](x, z)
+			assert.are.same({ wantedX, wantedZ, true }, { copyX, copyZ, copyInside }, half)
+		end
+	end)
+
+	it("turns every half round the middle of the map", function()
+		for _, half in ipairs(HALVES) do
+			local _, copy = placements(half, "turn")
+			local x, z = INSIDE[half][1], INSIDE[half][2]
+			assert.are.same({ SIZE - x, SIZE - z, true }, { copy:srcToDst(x, z) }, half)
+		end
+	end)
+
+	it("takes nothing from the replaced half", function()
+		for _, half in ipairs(HALVES) do
+			for _, kind in ipairs({ "mirror", "turn" }) do
+				local own, copy = placements(half, kind)
+				local x, z = SIZE - INSIDE[half][1], SIZE - INSIDE[half][2]
+				local _, _, ownInside = own:srcToDst(x, z)
+				local _, _, copyInside = copy:srcToDst(x, z)
+				assert.is_false(ownInside or copyInside, half)
+			end
+		end
+	end)
+
+	it("covers every place of the new map, those on the seam from both sides", function()
+		for _, half in ipairs(HALVES) do
+			for _, kind in ipairs({ "mirror", "turn" }) do
+				local own, copy = placements(half, kind)
+				for x = 0, SIZE, 512 do
+					for z = 0, SIZE, 512 do
+						local _, _, fromOwn = own:dstToSrc(x, z)
+						local _, _, fromCopy = copy:dstToSrc(x, z)
+						assert.is_true(fromOwn or fromCopy, half)
+						assert.are.equal(own:seamDistance(x, z) == 0, fromOwn and fromCopy, half)
+					end
+				end
+			end
+		end
+	end)
+
+	it("needs a square map for a seam from corner to corner", function()
+		assert.is_nil(MapTransform.mirrorPlan("nw", "mirror", W, H))
+		assert.is_nil(MapTransform.mirrorPlan("se", "turn", W, H))
+		assert.is_not_nil(MapTransform.mirrorPlan("w", "mirror", W, H))
+		assert.is_nil(MapTransform.mirrorPlan("middle", "mirror", SIZE, SIZE))
+	end)
+
+	it("knows the sides of the seam, with room for saved positions that lost their fraction", function()
+		for _, half in ipairs(HALVES) do
+			local own = placements(half, "turn")
+			local x0, z0, x1, z1 = MapTransform.lineInReplaced(half, 0, SIZE, SIZE)
+			local x, z = math.floor(x0 * 0.3 + x1 * 0.7), math.floor(z0 * 0.3 + z1 * 0.7)
+			assert.are.equal(0, own:seamSide(x, z), half)
+			assert.are.equal(1, own:seamSide(INSIDE[half][1], INSIDE[half][2]), half)
+			assert.are.equal(-1, own:seamSide(SIZE - INSIDE[half][1], SIZE - INSIDE[half][2]), half)
+		end
+	end)
+
+	it("is no identity although the half keeps its place", function()
+		local own = placements("w", "mirror")
+		assert.is_false(own:isIdentity())
+	end)
+
+	it("cuts an area at the seam", function()
+		local own = placements("w", "mirror")
+		local corners = { { x = 3000, z = 0 }, { x = 5000, z = 0 }, { x = 5000, z = 400 }, { x = 3000, z = 400 } }
+		assert.are.same(
+			{ { x = 3000, z = 0 }, { x = 4096, z = 0 }, { x = 4096, z = 400 }, { x = 3000, z = 400 } },
+			own:clip(corners)
+		)
+		assert.are.equal(0, #own:clip({ { x = 5000, z = 0 }, { x = 6000, z = 0 }, { x = 6000, z = 400 } }))
+		local whole = MapTransform.new({}, SIZE, SIZE, SIZE, SIZE)
+		assert.are.same(corners, whole:clip(corners))
+	end)
+
+	it("lets the ground of a half turn meet at the seam", function()
+		local function heightAt(x, z)
+			return 0.02 * x + 0.05 * z
+		end
+		for _, half in ipairs(HALVES) do
+			local own, copy = placements(half, "turn")
+			local x0, z0, x1, z1 = MapTransform.lineInReplaced(half, 0, SIZE, SIZE)
+			local x, z = x0 + (x1 - x0) * 0.25, z0 + (z1 - z0) * 0.25
+			local otherX, otherZ = copy:dstToSrc(x, z)
+			local here = heightAt(x, z) + own:seamCorrection(x, z, heightAt)
+			local there = heightAt(otherX, otherZ) + copy:seamCorrection(otherX, otherZ, heightAt)
+			assert.is_true(math.abs(here - there) < 0.01, half)
+			assert.is_true(math.abs(heightAt(x, z) - heightAt(otherX, otherZ)) > 50, half)
+		end
+	end)
+
+	it("leaves the ground alone away from the seam, and wherever it already fits", function()
+		local own = placements("w", "turn")
+		local function slope(_, z)
+			return z
+		end
+		assert.are.equal(0, own:seamCorrection(4096 - 512, 1000, slope))
+		assert.are_not.equal(0, own:seamCorrection(4096 - 256, 1000, slope))
+		assert.are.equal(
+			0,
+			own:seamCorrection(4096, 1000, function()
+				return 70
+			end)
+		)
+		local mirrored = placements("w", "mirror")
+		assert.are.equal(0, mirrored:seamCorrection(4096, 1000, slope))
+	end)
+
+	it("draws its lines on the half that is replaced", function()
+		assert.are.same({ 5096, 6144, 5096, 0 }, { MapTransform.lineInReplaced("w", 1000, 8192, 6144) })
+		for _, half in ipairs(HALVES) do
+			local own = placements(half, "mirror")
+			for _, distance in ipairs({ 0, 1000, 3000 }) do
+				local x0, z0, x1, z1 = MapTransform.lineInReplaced(half, distance, SIZE, SIZE)
+				assert.is_true(math.abs(own:seamDistance(x0, z0) + distance) < 0.01, half)
+				assert.is_true(math.abs(own:seamDistance(x1, z1) + distance) < 0.01, half)
+				assert.is_true(math.min(x0, z0, x1, z1) > -0.01 and math.max(x0, z0, x1, z1) < SIZE + 0.01, half)
+			end
+		end
+		assert.is_nil(MapTransform.lineInReplaced("w", 5000, SIZE, SIZE))
+		assert.is_nil(MapTransform.lineInReplaced("nw", 6000, SIZE, SIZE))
+	end)
+end)

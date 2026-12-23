@@ -138,6 +138,15 @@ local function strokeSamplePatch(x, z)
 	strokeSnap[key] = { x = x, z = z, before = api.getDensityAt(x, z) }
 end
 
+-- The project has unsaved changes.
+local function markDirty()
+	---@type table?
+	local mp = WG.MapProject
+	if mp and mp.markDirty then
+		mp.markDirty("grass")
+	end
+end
+
 local function strokeEnd()
 	if not strokeSnap then
 		return
@@ -163,6 +172,7 @@ local function strokeEnd()
 			table.remove(undoStack, 1)
 		end
 		redoStack = {}
+		markDirty()
 	end
 end
 
@@ -187,6 +197,7 @@ local function grassUndo()
 	if #redoStack > MAX_HISTORY then
 		table.remove(redoStack, 1)
 	end
+	markDirty()
 	Echo("[Grass Brush] Undo (" .. #patches .. " patches)")
 end
 
@@ -206,7 +217,14 @@ local function grassRedo()
 		api.setDensityAt(patches[i].x, patches[i].z, patches[i].after)
 	end
 	undoStack[#undoStack + 1] = patches
+	markDirty()
 	Echo("[Grass Brush] Redo (" .. #patches .. " patches)")
+end
+
+-- For when the ground the grass grew on is replaced
+local function forgetHistory()
+	undoStack = {}
+	redoStack = {}
 end
 
 local function grassUndoToIndex(targetIdx)
@@ -1146,6 +1164,7 @@ function widget:Initialize()
 		undo = grassUndo,
 		redo = grassRedo,
 		undoToIndex = grassUndoToIndex,
+		forgetHistory = forgetHistory,
 	}
 end
 

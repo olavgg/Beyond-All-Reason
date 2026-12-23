@@ -492,6 +492,15 @@ local function isPlaceableForCommander(x, z)
 	return getGroundSlopeAt(x, z) <= getCommanderMaxSlope()
 end
 
+-- The project has unsaved changes.
+local function markDirty()
+	---@type table?
+	local mp = WG.MapProject
+	if mp and mp.markDirty then
+		mp.markDirty("startpos")
+	end
+end
+
 local function addPosition(x, z, allyTeam, teamSlot)
 	if #positions >= MAX_POSITIONS then
 		return false
@@ -587,12 +596,14 @@ function roleConfig.cyclePositionRole(idx, direction, roleOptions)
 		return nil
 	end
 	pos.role = RoleCycle.nextRole(pos.role, direction, roleOptions or roleConfig.options)
+	markDirty()
 	return pos.role
 end
 
 local function removePosition(idx)
 	if idx >= 1 and idx <= #positions then
 		table.remove(positions, idx)
+		markDirty()
 		return true
 	end
 	return false
@@ -637,6 +648,7 @@ local function clearAllPositions()
 	nextAllyTeam = 1
 	nextTeamSlot = 1
 	undoHistory = {}
+	markDirty()
 end
 
 -- Placement undo entries hold the positions they placed, not a count, so an earlier removal
@@ -647,6 +659,7 @@ local function recordPlacement(prevCount, prevNext, prevNextSlot)
 		placed[#placed + 1] = positions[i]
 	end
 	if #placed > 0 then
+		markDirty()
 		undoHistory[#undoHistory + 1] = {
 			-- RANDOM through the WG API can run in any submode; "startbox" entries are box edits.
 			mode = subMode ~= "startbox" and subMode or "shape",
@@ -971,6 +984,7 @@ local function clearAllStartboxes()
 	boxUndo.redo = {}
 	currentBoxVerts = {}
 	drawingBox = false
+	markDirty()
 end
 
 function boxUndo.snap(box)
@@ -1015,6 +1029,7 @@ function boxUndo.push(op, idx, box)
 		box = boxUndo.snap(box),
 	}
 	boxUndo.redo = {}
+	markDirty()
 end
 
 -- A drag fires MouseMove continuously, so the snapshot is taken once on press and only
@@ -1053,6 +1068,7 @@ function boxUndo.commit()
 		box = pend.box,
 	}
 	boxUndo.redo = {}
+	markDirty()
 end
 
 -- Applies one entry and returns its mirror, so undo and redo share this and the caller just
@@ -2102,6 +2118,7 @@ function widget:MousePress(mx, my, button)
 			if entry and at then
 				table.remove(undoHistory, at)
 				undoPlacement(entry)
+				markDirty()
 			end
 			if #positions == 0 then
 				nextAllyTeam = 1
@@ -2596,6 +2613,7 @@ function widget:MouseRelease(mx, my, button)
 				z = dragFrom.z,
 				y = dragFrom.y,
 			}
+			markDirty()
 		end
 		dragFrom = nil
 		dragIdx = nil
@@ -2619,6 +2637,9 @@ function widget:MouseRelease(mx, my, button)
 		end
 		if pendingFillRebuildIdx and startboxes[pendingFillRebuildIdx] then
 			invalidateBoxFill(startboxes[pendingFillRebuildIdx])
+		end
+		if dragging and (boxEdgeDrag or boxBodyDrag) then
+			markDirty()
 		end
 		pendingFillRebuildIdx = nil
 		isDraggingBox = false
@@ -2801,6 +2822,7 @@ function widget:KeyPress(key, mods, isRepeat)
 			-- Placements take back what they placed and restore the rotation. No redo.
 			undoPlacement(entry)
 		end
+		markDirty()
 
 		return true
 	end
@@ -3923,10 +3945,11 @@ function widget:Initialize()
 
 	-- A real map (compiled or legacy) carries its start positions in mapinfo teams[n].startPos
 	-- (from team 0): start from them, so the tool shows them and a project save records them.
-	-- A project load replaces them (loadStartPositions clears first); a canvas has none.
+	-- A project load replaces them (loadStartPositions clears first). The engine gives every canvas
+	-- the same two placeholders in one corner, which nobody chose.
 	local mapinfo = VFS.Include("common/mapinfo_read.lua")()
 	local teams = mapinfo and mapinfo.teams
-	if type(teams) == "table" and #positions == 0 then
+	if type(teams) == "table" and #positions == 0 and not Spring.GetMapOptions().blank_map_x then
 		local i = 0
 		while type(teams[i]) == "table" do
 			local sp = type(teams[i].startpos) == "table" and teams[i].startpos or {}

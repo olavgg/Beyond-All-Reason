@@ -49,6 +49,12 @@ local SUITE_WIDGETS = {
 	"Map Project",
 	"Map Transform",
 	"Terraform Key Gate",
+	"World Generator",
+	"World Generator UI",
+	"Map Editor Minimap",
+	"Map Builder",
+	"Map Builder UI",
+	"Map Mirror UI",
 }
 
 -- Widgets the tileset shader sync installs in the write dir (LuaUI/Widgets/),

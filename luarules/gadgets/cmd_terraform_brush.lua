@@ -129,7 +129,7 @@ local totalVertexCount = 0 -- track approximate memory usage
 -- Import-completion counter, published as game rules param tfb_import_done. The
 -- map project loader waits on it because only the sim knows when the streamed
 -- columns have landed; a rules param, unlike SendToUnsynced, survives /luaui reload.
-local importDoneCounter = 0
+local importDoneCounter = Spring.GetGameRulesParam("tfb_import_done") or 0
 
 local currentStrokeId = 0 -- incremented on each STROKE_END; tags all entries in a stroke
 local MAX_RADIUS = 2000
@@ -2847,6 +2847,9 @@ function gadget:RecvLuaMsg(msg, playerID)
 		-- Adding 0 everywhere marks every heightmap chunk dirty, so the mesh,
 		-- normals, shadows and minimap refresh.
 		Spring.AdjustHeightMap(0, 0, Game.mapSizeX, Game.mapSizeZ, 0)
+		-- Older snapshots hold heights of the replaced map.
+		undoStack, redoStack, totalVertexCount = {}, {}, 0
+		SendToUnsynced("TerraformBrushStacks", 0, 0)
 		importDoneCounter = importDoneCounter + 1
 		Spring.SetGameRulesParam("tfb_import_done", importDoneCounter)
 		return true

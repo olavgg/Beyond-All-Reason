@@ -1,0 +1,293 @@
+/* The handle of the window keeps it inside the body. */
+body {
+	width: 100vw;
+	height: 100vh;
+	pointer-events: none;
+	font-family: "Exo 2";
+	font-size: 14dp;
+	color: #e5e7eb;
+}
+
+.wg-window {
+	position: absolute;
+	left: 30vw;
+	top: 14vh;
+	width: 690dp;
+	z-index: 930;
+	padding: 10dp;
+	background-color: #1d1d1df5;
+	border: 1dp #ffffff22;
+	border-radius: 6dp;
+	pointer-events: auto;
+	overscroll-behavior: contain;
+}
+
+.wg-header {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 30dp;
+	margin-bottom: 8dp;
+}
+
+.wg-title {
+	display: block;
+	flex: 1;
+	height: 30dp;
+	line-height: 30dp;
+	font-size: 18dp;
+	font-weight: bold;
+	cursor: move;
+}
+
+.wg-close {
+	width: 26dp;
+	height: 26dp;
+	padding: 5dp;
+	box-sizing: border-box;
+	border-radius: 4dp;
+	background-color: #ffffff14;
+	cursor: pointer;
+}
+
+.wg-close:hover {
+	background-color: #ef444499;
+}
+
+.wg-close img {
+	width: 16dp;
+	height: 16dp;
+}
+
+.wg-columns {
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+}
+
+.wg-left {
+	width: 310dp;
+	margin-right: 14dp;
+}
+
+.wg-right {
+	flex: 1;
+}
+
+.wg-picture {
+	width: 310dp;
+	height: 310dp;
+	background-color: #0d0f12;
+	border-radius: 4dp;
+	text-align: center;
+	overflow: hidden;
+}
+
+.wg-facts {
+	height: 38dp;
+	margin-top: 5dp;
+	line-height: 19dp;
+	font-size: 13dp;
+	color: #b6bac4;
+}
+
+.wg-section {
+	margin-top: 9dp;
+	margin-bottom: 3dp;
+	font-size: 12dp;
+	font-weight: bold;
+	color: #d9c28a;
+}
+
+.wg-right .wg-section:first-child {
+	margin-top: 0;
+}
+
+.wg-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 28dp;
+}
+
+.wg-label {
+	flex: 1;
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+.wg-row > .wg-slider {
+	flex: 1.3;
+}
+
+.wg-value {
+	width: 42dp;
+	text-align: right;
+	color: #ffffff;
+}
+
+.wg-chips {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+}
+
+.wg-chip {
+	height: 26dp;
+	line-height: 26dp;
+	margin: 0 3dp 3dp 0;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	font-size: 13dp;
+	border-radius: 4dp;
+	background-color: #ffffff14;
+	cursor: pointer;
+}
+
+.wg-third {
+	width: 112dp;
+}
+
+.wg-quarter {
+	width: 83dp;
+}
+
+.wg-chip:hover {
+	background-color: #ffffff2b;
+}
+
+.wg-chip.wg-on {
+	background-color: #fdc04c;
+	color: #1d1d1d;
+	font-weight: bold;
+}
+
+.wg-button {
+	height: 28dp;
+	line-height: 28dp;
+	margin-top: 5dp;
+	text-align: center;
+	border-radius: 4dp;
+	background-color: #ffffff1f;
+	cursor: pointer;
+}
+
+.wg-button:hover {
+	background-color: #ffffff38;
+}
+
+.wg-half {
+	width: 150dp;
+	margin-top: 0;
+}
+
+.wg-main {
+	height: 36dp;
+	line-height: 36dp;
+	margin-top: 8dp;
+	font-size: 15dp;
+	font-weight: bold;
+	background-color: #2f7d4a;
+}
+
+.wg-main:hover {
+	background-color: #3a9a5b;
+}
+
+.wg-main.wg-warn {
+	background-color: #a83232;
+}
+
+.wg-step {
+	width: 26dp;
+	height: 26dp;
+	line-height: 26dp;
+	text-align: center;
+	font-size: 16dp;
+	border-radius: 4dp;
+	background-color: #ffffff1f;
+	cursor: pointer;
+}
+
+.wg-step:hover {
+	background-color: #fdc04c66;
+}
+
+.wg-number {
+	width: 44dp;
+	text-align: center;
+	font-size: 15dp;
+	font-weight: bold;
+}
+
+.wg-times {
+	flex: 1;
+	text-align: center;
+	color: #b6bac4;
+}
+
+.wg-note {
+	margin-top: 2dp;
+	font-size: 12dp;
+	color: #b6bac4;
+}
+
+.wg-progress {
+	position: relative;
+	height: 36dp;
+	margin-top: 8dp;
+	border-radius: 4dp;
+	background-color: #0d0f12;
+	overflow: hidden;
+}
+
+.wg-bar {
+	height: 36dp;
+	background-color: #2f7d4a;
+}
+
+.wg-stage {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 310dp;
+	line-height: 36dp;
+	text-align: center;
+	font-weight: bold;
+}
+
+.wg-failure {
+	margin-top: 5dp;
+	font-size: 12dp;
+	color: #fca5a5;
+}
+
+.wg-slider {
+	height: 26dp;
+}
+
+.wg-slider slidertrack {
+	height: 4dp;
+	margin-top: 11dp;
+	border-radius: 3dp;
+	background-color: #0d0f12;
+}
+
+.wg-slider sliderbar {
+	width: 10dp;
+	height: 16dp;
+	margin-top: 5dp;
+	border-radius: 4dp;
+	background-color: #b0b4c0;
+}
+
+.wg-slider sliderbar:hover,
+.wg-slider sliderbar:active {
+	background-color: #fdc04c;
+}
+
+.wg-slider sliderarrowdec,
+.wg-slider sliderarrowinc {
+	display: none;
+}

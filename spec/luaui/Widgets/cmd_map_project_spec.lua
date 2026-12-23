@@ -10,8 +10,8 @@ local function upvalue(fn, wanted)
 	error("missing upvalue " .. wanted)
 end
 
-local function fixture()
-	local f = { files = {}, writes = {}, requests = {} }
+local function fixture(mapSize)
+	local f = { files = {}, writes = {}, requests = {}, messages = {}, modOptions = {} }
 	local function noop() end
 	f.client = {
 		state = { online = true, allow_push = true, session = "session", remote = "repo", branch = "main" },
@@ -34,8 +34,9 @@ local function fixture()
 	f.environment = setmetatable({
 		widget = {},
 		WG = {},
+		BAR = {},
 		gl = {},
-		Game = { mapSizeX = 512, mapSizeZ = 512, squareSize = 512, mapName = "test" },
+		Game = { mapSizeX = mapSize or 512, mapSizeZ = mapSize or 512, squareSize = 512, mapName = "test" },
 		Spring = {
 			Echo = noop,
 			CreateDir = noop,
@@ -45,6 +46,18 @@ local function fixture()
 			GetGroundHeight = function()
 				return 0
 			end,
+			GetModOptions = function()
+				return f.modOptions
+			end,
+			IsCheatingEnabled = function()
+				return true
+			end,
+			GetGameFrame = function()
+				return 1
+			end,
+			SendLuaRulesMsg = function(message)
+				f.messages[#f.messages + 1] = message
+			end,
 		},
 		widgetHandler = { AddAction = noop, RegisterGlobal = noop, RemoveAction = noop, DeregisterGlobal = noop },
 		os = setmetatable({
@@ -52,6 +65,11 @@ local function fixture()
 				local had = f.files[path] ~= nil
 				f.files[path] = nil
 				return had or nil
+			end,
+			-- a disk that moves no folders, so projects are copied
+			rename = function() end,
+			clock = function()
+				return f.now or os.clock()
 			end,
 		}, { __index = os }),
 		VFS = {
@@ -88,8 +106,14 @@ local function fixture()
 			SubDirs = function()
 				return {}
 			end,
-			DirList = function()
-				return {}
+			DirList = function(dir, pattern)
+				local ending, found = pattern:sub(2), {}
+				for path in pairs(f.files) do
+					if path:sub(1, #dir) == dir and (ending == "" or path:sub(-#ending) == ending) then
+						found[#found + 1] = path
+					end
+				end
+				return found
 			end,
 			-- the test map is a blank canvas: no map archive files (the helper's require asks
 			-- this for module paths too, so everything else goes to the real check)
@@ -284,6 +308,450 @@ describe("map project completion receipts", function()
 	end)
 end)
 
+describe("map project capture", function()
+	it("names the parts of the open map that it does not hold whole", function()
+		local f = fixture()
+		local decals = 3 ---@type integer?
+		f.environment.WG.DecalPlacer = {
+			saveProject = function()
+				return decals
+			end,
+		}
+		f.steps.decals.entry.run = f.steps.decals.original
+		f.steps.assets.entry.run = function()
+			error("a texture that is only copied")
+		end
+		local _, receipt = f.project.save("arena")
+		f.pump()
+		assert.is_nil(receipt.incomplete)
+		assert.is_false(receipt.uploadReady)
+
+		decals = nil
+		f.steps.features.entry.run = function()
+			error("capture failed")
+		end
+		_, receipt = f.project.save("arena")
+		f.pump()
+		assert.are.same({ "features", "decals" }, receipt.incomplete)
+	end)
+
+	it("counts the edits made meanwhile, and not what it does itself", function()
+		local f = fixture()
+		f.steps.features.entry.run = function()
+			f.project.markDirty("features")
+			return true
+		end
+		local before = f.project.editCount()
+		f.project.save("arena")
+		f.pump()
+		assert.are.equal(before, f.project.editCount())
+
+		f.project.save("arena")
+		f.widget:DrawScreenPost()
+		f.project.markDirty("decals")
+		f.pump()
+		assert.are.equal(before + 1, f.project.editCount())
+	end)
+
+	it("counts a change of the ground as soon as it is there, and once", function()
+		local f = fixture()
+		local terrainVersion = 7
+		f.environment.WG.TerraformBrush = {
+			getTerrainVersion = function()
+				return terrainVersion
+			end,
+		}
+		f.project.save("arena")
+		f.widget:DrawScreenPost()
+		local before = f.project.editCount()
+		terrainVersion = 8
+		assert.are.equal(before + 1, f.project.editCount())
+		f.project.markDirty("terrain") -- the panel's report, up to half a second late
+		assert.are.equal(before + 1, f.project.editCount())
+	end)
+
+	it("for a mirror leaves an edit made meanwhile unsaved", function()
+		local f = fixture()
+		f.project.save("arena")
+		f.pump()
+		f.now = os.clock() + 100
+		assert.is_false(f.project.isDirty())
+		f.project.save("_transform/source", { internal = true })
+		f.widget:DrawScreenPost()
+		f.project.markDirty("features")
+		f.pump()
+		assert.is_true(f.project.isDirty())
+	end)
+end)
+
+describe("map project of a compiled map", function()
+	it("records what the map declares, and nothing on a blank canvas", function()
+		local f = fixture()
+		f.project.save("canvas")
+		f.pump()
+		assert(not f.files["MapProjects/canvas/project.lua"]:find("rules", 1, true))
+		f.environment.Spring.GetMapOptions = function()
+			return {}
+		end
+		for key, value in pairs({ tidal = 21, windMin = 2, windMax = 12.5, gravity = 110, mapHardness = 300 }) do
+			f.environment.Game[key] = value
+		end
+		f.project.save("compiled")
+		f.pump()
+		local manifest = assert(loadstring(f.files["MapProjects/compiled/project.lua"]))()
+		assert.are.same(
+			{ tidal = 21, wind_min = 2, wind_max = 12.5, gravity = 110, hardness = 300 },
+			manifest.map.rules
+		)
+	end)
+end)
+
+describe("map project while another tool works on the map", function()
+	it("refuses saves, autosaves and opens until the tool is done", function()
+		local f = fixture()
+		f.project.save("arena")
+		f.pump()
+		f.project.hold("world generator")
+		assert(f.project.isBusy())
+		assert(not f.project.save("arena"))
+		assert(not f.project.autosaveNow(true))
+		assert(not f.project.open("arena"))
+		f.project.release()
+		assert(not f.project.isBusy())
+		assert(f.project.save("arena"))
+	end)
+
+	it("forgets the project when the map is replaced", function()
+		local f = fixture()
+		f.project.save("arena")
+		f.pump()
+		assert.are.equal("arena", f.project.current())
+		f.project.detach()
+		assert.is_nil(f.project.current())
+	end)
+end)
+
+describe("map project replayed onto the open map", function()
+	local MAP_SIZE = 1024
+
+	local function saved(slug)
+		local f = fixture(MAP_SIZE)
+		assert(f.project.save(slug, { internal = true }))
+		f.pump()
+		f.messages = {}
+		return f
+	end
+
+	local function finishLoad(f)
+		while f.project.loadProgress() do
+			f.widget:DrawScreenPost()
+		end
+	end
+
+	local function saveScratch(f, slug)
+		assert(f.project.save(slug, { internal = true }))
+		f.pump()
+	end
+
+	---Lets the ground of a project arrive, which nothing in the fixture does by itself.
+	local function addGround(f)
+		local imports = 0
+		f.environment.Spring.GetGameRulesParam = function()
+			return imports
+		end
+		f.environment.WG.TerraformBrush = {
+			getImportStatus = function() end,
+			importHeightmap = function(path)
+				imports = imports + 1
+				f.ground = f.files[path]
+			end,
+		}
+	end
+
+	it("clears the map and starts the load, without a restart", function()
+		local f = saved("_transform/source")
+		assert.is_true((f.project.loadHere("_transform/source")))
+		assert.is_not_nil(f.project.loadProgress())
+		assert.is_true(table.contains(f.messages, "$metal_clear$"))
+		assert.is_true(table.contains(f.messages, "$unit_forget$"))
+		assert.is_false((f.project.loadHere("_transform/source")))
+	end)
+
+	it("belongs to the project that was open, and no scratch copy becomes the Save target", function()
+		local f = fixture(MAP_SIZE)
+		f.project.save("arena")
+		f.pump()
+		saveScratch(f, "_transform/source")
+		assert.are.equal("arena", f.project.current())
+		assert.is_true((f.project.loadHere("_transform/source")))
+		assert.are.equal("arena", f.project.current())
+	end)
+
+	it("gives a session without a project none", function()
+		local f = fixture(MAP_SIZE)
+		f.project.save("arena")
+		f.pump()
+		saveScratch(f, "_transform/source")
+		f.project.detach()
+		assert.is_true((f.project.loadHere("_transform/source")))
+		finishLoad(f)
+		assert.is_nil(f.project.current())
+		assert.is_true(f.project.isDirty())
+	end)
+
+	it("says what did not arrive, and keeps the copy of the replaced map for another try", function()
+		local f = saved("_transform/source")
+		saveScratch(f, "_transform/staged")
+		f.project.loadHere("_transform/staged", { replacedCopy = "_transform/source" })
+		finishLoad(f)
+		assert.are.same({ "heightmap" }, f.project.lastLoadProblems())
+
+		assert.is_true((f.project.loadHere("_transform/source")))
+		assert.is_nil(f.project.lastLoadProblems())
+		finishLoad(f)
+		assert.are.equal("_transform/source", f.project.replacedCopy())
+
+		addGround(f)
+		assert.is_true((f.project.loadHere("_transform/source")))
+		finishLoad(f)
+		assert.is_nil(f.project.lastLoadProblems())
+		assert.is_nil(f.project.replacedCopy())
+	end)
+
+	it("leaves no undo step that would take the new features off", function()
+		local f = saved("arena")
+		addGround(f)
+		f.environment.FeatureDefNames = { tree = { id = 1 } }
+		f.environment.WG.FeaturePlacer = {
+			load = function()
+				f.messages[#f.messages + 1] = "$feature_load$"
+			end,
+		}
+		local manifest = f.files["MapProjects/arena/project.lua"]
+		f.files["MapProjects/arena/project.lua"] =
+			manifest:gsub("sections = {", 'sections = { features = { file = "features.lua" },', 1)
+		f.files["MapProjects/arena/features.lua"] = 'return { { name = "tree", x = 1, z = 1 } }'
+		f.project.loadHere("arena")
+		finishLoad(f)
+		assert.is_nil(f.project.lastLoadProblems())
+		local loadedAt = table.getKeyOf(f.messages, "$feature_load$")
+		assert.are.equal("$feature_forget$", f.messages[loadedAt + 1])
+	end)
+
+	it("takes off surface paint that the new map does not have", function()
+		local f = saved("arena")
+		local painted = true
+		f.environment.WG.SurfacePainter = {
+			hasMaskState = function()
+				return painted
+			end,
+			clearAll = function()
+				painted = false
+			end,
+		}
+		f.project.loadHere("arena")
+		finishLoad(f)
+		assert.is_false(painted)
+	end)
+
+	---Gives the session a ground painter that holds the squares in `painted`, by file name.
+	local function addPaint(f, painted)
+		f.environment.WG.DiffusePainter = {
+			hasProjectState = function()
+				return next(painted) ~= nil
+			end,
+			saveProject = function(dir)
+				for name in pairs(painted) do
+					f.files[dir .. name] = "png-bytes"
+				end
+				return true
+			end,
+			isProjectSavePending = function()
+				return false
+			end,
+			getProjectSaveResult = function()
+				return { squares = table.keys(painted), channels = {} }
+			end,
+			loadProject = function(squares)
+				for name in pairs(painted) do
+					painted[name] = nil
+				end
+				for _, square in ipairs(squares) do
+					painted[square.path:match("[^/]+$")] = true
+				end
+				return true
+			end,
+			isProjectLoadPending = function()
+				return false
+			end,
+			getProjectLoadResult = function()
+				return { loaded = table.count(painted) }
+			end,
+		}
+		f.steps.diffuse.entry.run = f.steps.diffuse.original
+	end
+
+	it("lets the next save drop ground paint that the new map does not have", function()
+		for _, name in ipairs({ "arena", "renamed" }) do
+			local f = fixture(MAP_SIZE)
+			saveScratch(f, "_transform/source")
+			addPaint(f, { ["sq_0_0.png"] = true })
+			f.project.save("arena")
+			f.pump()
+			assert.is_not_nil(f.files["MapProjects/arena/project.lua"]:find('dir = "diffuse/"', 1, true))
+			if name ~= "arena" then
+				assert.is_true((f.project.rename("arena", name)))
+			end
+
+			f.project.loadHere("_transform/source")
+			finishLoad(f)
+			f.project.save(name)
+			f.pump()
+			assert.is_nil(f.files["MapProjects/" .. name .. "/project.lua"]:find('dir = "diffuse/"', 1, true))
+		end
+	end)
+
+	it("lets the first save after a restart drop paint that the transformed map does not have", function()
+		local f = fixture(MAP_SIZE)
+		local painted = { ["sq_0_0.png"] = true }
+		addPaint(f, painted)
+		f.project.save("arena")
+		f.pump()
+		painted["sq_0_0.png"], painted["sq_1_1.png"] = nil, true
+		saveScratch(f, "_transform/staged")
+
+		f.environment.Spring.IsReplay = function()
+			return false
+		end
+		local openProject = upvalue(f.project.openStaged, "openProject")
+		upvalue(openProject, "writePointer")({
+			path = "MapProjects/_transform/staged/",
+			size_x = MAP_SIZE / 512,
+			size_z = MAP_SIZE / 512,
+			phase = 0,
+			phases = 0,
+		})
+		f.widget:Initialize()
+		f.project = f.environment.WG.MapProject
+		assert.is_not_nil(f.project.loadProgress())
+		finishLoad(f)
+		assert.are.equal("arena", f.project.current())
+		f.project.save("arena")
+		f.pump()
+		assert.is_nil(f.files["MapProjects/arena/diffuse/sq_0_0.png"])
+		assert.is_not_nil(f.files["MapProjects/arena/diffuse/sq_1_1.png"])
+	end)
+
+	it("misses the splat normals only of a map that has them", function()
+		for record, wanted in pairs({
+			['{ textures = {}, detail = "detail.png" }'] = false,
+			['{ textures = { [1] = "normals.png" } }'] = { "dnts" },
+		}) do
+			local f = saved("arena")
+			addGround(f)
+			f.environment.gl.TextureInfo = function() end
+			local path = "MapProjects/arena/project.lua"
+			f.files[path] = f.files[path]:gsub("map = {", "map = { dnts = " .. record .. ",", 1)
+			assert.is_true((f.project.loadHere("arena")))
+			finishLoad(f)
+			assert.are.same(wanted or nil, f.project.lastLoadProblems())
+		end
+	end)
+
+	it("leaves the grass edit mode as it was", function()
+		for _, wasEditing in ipairs({ false, true }) do
+			local f = fixture(MAP_SIZE)
+			local editing = wasEditing
+			f.environment.WG.grassgl4 = {
+				hasGrass = function()
+					return true
+				end,
+				isEditMode = function()
+					return editing
+				end,
+				clearGrass = function()
+					editing = true
+				end,
+				disableEditMode = function()
+					editing = false
+				end,
+			}
+			f.project.clearLayers()
+			assert.are.equal(wasEditing, editing)
+		end
+	end)
+
+	it("remembers the copy of the replaced map until something else replaces the map", function()
+		local f = saved("_transform/source")
+		saveScratch(f, "_transform/staged")
+		assert.is_nil(f.project.replacedCopy())
+		assert.is_true((f.project.loadHere("_transform/staged", { replacedCopy = "_transform/source" })))
+		assert.are.equal("_transform/source", f.project.replacedCopy())
+		f.project.clearLayers()
+		assert.is_nil(f.project.replacedCopy())
+	end)
+
+	it("keeps the copy while the map is read for a mirror that does not go through", function()
+		local f = fixture(MAP_SIZE)
+		addGround(f)
+		local function capture(slug, ground)
+			f.codec.encodeGray16 = function()
+				return ground
+			end
+			saveScratch(f, slug)
+		end
+		local function mirror()
+			capture("_transform/staged", "mirrored")
+			assert.is_true((f.project.loadHere("_transform/staged", { replacedCopy = "_transform/source" })))
+			finishLoad(f)
+			assert.are.equal("mirrored", f.ground)
+		end
+		capture("_transform/source", "first")
+		mirror()
+		capture("_transform/source", "second")
+		assert.are.equal("_transform/source", f.project.replacedCopy())
+		assert.is_true((f.project.loadHere("_transform/source")))
+		finishLoad(f)
+		assert.are.equal("first", f.ground)
+
+		capture("_transform/source", "third")
+		mirror()
+		assert.is_true((f.project.loadHere("_transform/source")))
+		finishLoad(f)
+		assert.are.equal("third", f.ground)
+	end)
+
+	it("leaves the map alone when the copy of it is not there", function()
+		local f = saved("_transform/staged")
+		assert.is_false((f.project.loadHere("_transform/staged", { replacedCopy = "_transform/source" })))
+		assert.are.same({}, f.messages)
+		assert.is_nil(f.project.loadProgress())
+	end)
+
+	it("refuses a project of another size, and one that is not there", function()
+		local f = saved("arena")
+		f.environment.Game.mapSizeX = 2048
+		assert.is_false((f.project.loadHere("arena")))
+		assert.is_false((f.project.loadHere("nowhere")))
+		assert.are.same({}, f.messages)
+	end)
+
+	it("takes units away only in an editor session, as a normal game would end", function()
+		for _, sandbox in ipairs({ "0", "1" }) do
+			local f = saved("arena")
+			local cleared = false
+			f.modOptions.editor_sandbox = sandbox
+			f.environment.WG.UnitPlacerTool = {
+				clearAll = function()
+					cleared = true
+				end,
+			}
+			f.project.clearLayers()
+			assert.are.equal(sandbox == "1", cleared)
+		end
+	end)
+end)
+
 describe("map project autosave", function()
 	it("prunes old snapshots but spares the newest of each project for longer", function()
 		local f = fixture()
@@ -375,6 +843,23 @@ describe("map transform pointer", function()
 		assert.are.equal(90, pointer.transform.placements[1].rot)
 		assert.are.equal("stretch", pointer.transform.placements[1].fit)
 		assert.are.equal(120.5, pointer.transform.fill_height)
+		assert.is_nil(pointer.transform.placements[1].half)
+	end)
+
+	it("says which half of the map a mirror takes", function()
+		local f = fixture()
+		writePointerOf(f)({
+			path = "MapProjects/_transform/staged/",
+			size_x = 8,
+			size_z = 8,
+			phase = 0,
+			phases = 0,
+			transform = { src_x = 8, src_z = 8, placements = { { half = "nw", evenSeam = true }, { half = "e" } } },
+		})
+		local pointer = assert(loadstring(f.files["Terraform Brush/pending_project.lua"]))()
+		local placements = pointer.transform.placements
+		assert.are.same({ "nw", true }, { placements[1].half, placements[1].evenSeam })
+		assert.are.same({ "e", false }, { placements[2].half, placements[2].evenSeam })
 	end)
 
 	it("writes no transform key for an ordinary load", function()

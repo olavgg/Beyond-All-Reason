@@ -70,6 +70,7 @@ local MapExport = VFS.Include("common/map_export.lua")
 ---@field done boolean
 ---@field ok boolean?
 ---@field uploadReady boolean?
+---@field incomplete string[]? Steps that could not read or write all of what the open map has.
 
 ---@class MapProjectDntsRecord
 ---@field textures table<integer, string>
@@ -91,7 +92,8 @@ local MapExport = VFS.Include("common/map_export.lua")
 ---@field saveUnits boolean
 ---@field autosave boolean
 ---@field internal boolean
----@field uploadBlocked boolean?
+---@field uploadBlocked boolean? Set by the running step, which then goes into blockedSteps.
+---@field blockedSteps table<string, boolean>
 ---@field prev table? the manifest of the previous save, if any
 ---@field mapOptions table<string, any>
 ---@field heightRange { min: number, max: number }?
@@ -120,6 +122,8 @@ local MapExport = VFS.Include("common/map_export.lua")
 ---@field missingWarned table
 ---@field autosaveOf string?
 ---@field transformOf string?
+---@field here boolean? Goes onto the open map, whose project the session keeps.
+---@field retryCopy string? The scratch project that a take back opens.
 ---@field cheatTicks integer?
 ---@field cheatSends integer?
 ---@field cheatLastSend integer?
@@ -148,6 +152,10 @@ local lastSaveInfo = nil
 -- updates trickle in.
 local dirtyCount = 0
 local dirtyGraceUntil = 0.0
+local editCount = 0 -- all edits of the session but those of the ground, for WG.MapProject.editCount
+local stepRunning = false -- what a save or load step does itself is no edit
+---@type string[]?
+local lastLoadProblems = nil -- the parts of the map that the last load could not put on it
 -- The project whose diffuse/ squares the painter is known to hold. A save over a
 -- project whose squares this session never loaded must not read the painter's
 -- empty state as "no paint" and delete them.
@@ -159,9 +167,20 @@ local diffuseLoadedSlug = nil
 -- project's amounts by cell (mz * width + mx), which the canvas may clamp at
 -- maxMetal * 255 and truncate to maxMetal steps; a cell still within one step of
 -- its clamped source is saved as the source. env: the loaded environment.lua, whose keys
--- this build does not write are saved back as they came. Widget memory: /luaui reload drops it.
----@type { features: table[]?, metal: table<integer, number>?, metalW: integer?, env: table? }
+-- this build does not write are saved back as they came. rules: what the compiled map a project
+-- comes from declares, which a blank canvas cannot. Widget memory: /luaui reload drops it.
+---@type { features: table[]?, metal: table<integer, number>?, metalW: integer?, env: table?, rules: MapProjectRules? }
 local loadCarry = {}
+
+-- Who works on the open map over several frames (generator, map builder): no save, autosave or
+-- open may come in between.
+---@type string?
+local heldBy = nil
+
+-- Scratch project with the map as it was before loadHere replaced it, by the name it was made under;
+-- gone when anything else replaces the map.
+---@type string?
+local replacedCopy = nil
 
 -- Autosave (Settings > General): snapshots of the open project while it has
 -- unsaved changes, in MapProjects/_autosave/<project>-YYYYMMDDHHMM. Settings
@@ -170,6 +189,8 @@ local AUTOSAVE_DIR = "_autosave"
 -- Scratch projects of the map transform (cmd_map_transform.lua). Hidden from the
 -- browser like the snapshots and swept once the transformed map is in.
 local TRANSFORM_DIR = "_transform"
+-- Where the files of replacedCopy are: the next capture empties the folder they were made in.
+local REPLACED_SLUG = TRANSFORM_DIR .. "/replaced"
 local autosaveCfg = {}
 local autosaveNextAt = 0.0 -- os.clock() of the next attempt
 local autosavePruneAt = 0.0 -- os.clock() of the next sweep of old snapshots
@@ -949,7 +970,7 @@ local function stepDiffuse()
 		return false
 	end
 	local res = dp.getProjectSaveResult and dp.getProjectSaveResult()
-	if not res or res.error or #(res.squares or {}) == 0 then
+	if not res or res.error or #res.squares + #res.channels == 0 then
 		return diffuseFailSkip((res and res.error) or "no squares captured")
 	end
 	-- The loader globs diffuse/, so remove anything this save did not write. The
@@ -1454,7 +1475,7 @@ local function stepLights()
 	if bytes then
 		sectionOk("lights", "lights.lua", bytes, count .. " lights")
 	else
-		sectionSkip("lights", "write failed")
+		sectionSkip("lights", "write failed", true)
 	end
 	return true
 end
@@ -1489,13 +1510,13 @@ local function stepStartPos()
 	if st.saveStartPositions(nil, posPath) then
 		sectionOk("startpos", "startpos.lua", fileSize(posPath))
 	else
-		sectionSkip("startpos", "write failed")
+		sectionSkip("startpos", "write failed", true)
 	end
 	local boxPath = job.dir .. "startboxes.lua"
 	if st.saveStartboxes(nil, boxPath) then
 		sectionOk("startboxes", "startboxes.lua", fileSize(boxPath))
 	else
-		sectionSkip("startboxes", "write failed")
+		sectionSkip("startboxes", "write failed", true)
 	end
 	return true
 end
@@ -1891,11 +1912,19 @@ end
 ---@field modified string date time
 ---@field game_version string|"unknown"
 ---@field autosave_of string? Only in autosaves: the project the snapshot belongs to, `""` for a canvas without one.
----@field transform_of string? Only in a map transform's staged copy: the project it opens as.
+---@field transform_of string? Only in a map transform's scratch copies: the project they open as.
 ---@field map MapProjectManifestMap
 ---@field sections MapProjectManifestSections
 ---@field assets {decals: {name: string, file: string, installed: boolean}[]}
 ---@field mission {zones: table, markers: table, placeholders: table, notes: string}
+
+---What a map declares in its mapinfo and the editor has no tool for.
+---@class MapProjectRules
+---@field tidal number
+---@field wind_min number
+---@field wind_max number
+---@field gravity number
+---@field hardness number
 
 ---@class MapProjectManifestMap
 ---@field size_x integer Map units (even, 2-64)
@@ -1903,6 +1932,7 @@ end
 ---@field base_height number?
 ---@field base_color ColorRGBi?
 ---@field extractor_radius number? mex pull radius (mapinfo extractorRadius); absent = the canvas default
+---@field rules MapProjectRules? Only for projects that come from a compiled map.
 ---@field height_range {min: integer, max: integer}?
 ---@field skybox string?
 ---@field source_map string|"unknown"
@@ -1955,6 +1985,9 @@ local function stepManifest()
 		-- opening it makes that project the Save target again, and the
 		-- Autosaves view labels the row with it.
 		table.insert(lines, 5, string.format("\tautosave_of = %q,", currentSlug or ""))
+	elseif job.internal then
+		-- the same for a scratch capture, which a take back opens again
+		table.insert(lines, 5, string.format("\ttransform_of = %q,", currentSlug or ""))
 	end
 	local function add(line)
 		lines[#lines + 1] = line
@@ -1977,6 +2010,23 @@ local function stepManifest()
 	end
 	if mexRadius then
 		add(string.format("\t\textractor_radius = %d,", mexRadius))
+	end
+	local rules = loadCarry.rules
+	if not (mo.blank_map_x or mo.blank_map_y) then
+		rules = {
+			tidal = Game.tidal,
+			wind_min = Game.windMin,
+			wind_max = Game.windMax,
+			gravity = Game.gravity,
+			hardness = Game.mapHardness,
+		}
+	end
+	if rules then
+		local entries = {}
+		for _, key in ipairs({ "tidal", "wind_min", "wind_max", "gravity", "hardness" }) do
+			entries[#entries + 1] = key .. " = " .. fmtNum(tonumber(rules[key]) or 0)
+		end
+		add("\t\trules = { " .. table.concat(entries, ", ") .. " },")
 	end
 	if job.heightRange then
 		add(string.format("\t\theight_range = { min = %d, max = %d },", job.heightRange.min, job.heightRange.max))
@@ -2219,11 +2269,21 @@ local STEPS = {
 -- Job control
 ----------------------------------------------------------------
 
+-- Steps that only write copies and pictures: the open map has all of it whatever becomes of them.
+local NOT_ON_MAP = { assets = true, minimap = true }
+
 local function finishSave()
 	-- The returned receipt belongs to THIS job, unlike an idle flag or old manifest.
 	job.result.done = true
 	job.result.ok = not job.failed
-	job.result.uploadReady = not job.failed and not job.uploadBlocked and findSection("heightmap") ~= nil
+	job.result.uploadReady = not job.failed and next(job.blockedSteps) == nil and findSection("heightmap") ~= nil
+	local incomplete = {}
+	for _, step in ipairs(STEPS) do
+		if job.blockedSteps[step.name] and not NOT_ON_MAP[step.name] then
+			incomplete[#incomplete + 1] = step.name
+		end
+	end
+	job.result.incomplete = incomplete[1] and incomplete or nil
 	if job.internal then
 		-- neither receipt: the transform holds its own
 	elseif job.autosave then
@@ -2281,6 +2341,10 @@ local function startSave(slug, opts)
 		echoP("cannot save while the map library is transferring a project")
 		return false
 	end
+	if heldBy then
+		echoP("cannot save while the " .. heldBy .. " is working on the map")
+		return false
+	end
 	if job then
 		echoP("a save is already running")
 		return false
@@ -2307,6 +2371,7 @@ local function startSave(slug, opts)
 		sections = {},
 		skipped = {},
 		warnings = {},
+		blockedSteps = {},
 		saveUnits = (opts and opts.saveUnits) and true or false,
 		autosave = (opts and opts.autosave) and true or false,
 		-- Scratch capture for the map transform: a real save of every section,
@@ -2523,13 +2588,12 @@ local function deleteProject(slug)
 	return true
 end
 
--- Remove both transform scratch projects and their folder. The browser never
+-- Remove the transform's scratch projects and their folder. The browser never
 -- shows them, so nothing asks. Runs from Initialize when no load is pending; a
 -- new transform wipes its own folders as it starts.
 local function clearTransformStaging()
 	local removed = 0
-	for _, leaf in ipairs({ "source", "staged" }) do
-		local slug = TRANSFORM_DIR .. "/" .. leaf
+	for _, slug in ipairs({ TRANSFORM_DIR .. "/source", TRANSFORM_DIR .. "/staged", REPLACED_SLUG }) do
 		if readPrevManifest(PROJECTS_DIR .. slug .. "/") and deleteProject(slug) then
 			removed = removed + 1
 		end
@@ -2704,6 +2768,9 @@ local function moveProject(slug, target)
 	end
 	if currentSlug == from then
 		currentSlug = to
+	end
+	if diffuseLoadedSlug == from then
+		diffuseLoadedSlug = to
 	end
 	-- The journal addresses projects by slug, so the entry has to follow.
 	local kept = {}
@@ -2911,7 +2978,7 @@ end
 -- One snapshot now. force skips the unsaved-changes check (the console
 -- action); the timer never does.
 local function autosaveNow(force)
-	local busy = job ~= nil or loadJob ~= nil or (mapLibrary ~= nil and mapLibrary.isBusy())
+	local busy = job ~= nil or loadJob ~= nil or heldBy ~= nil or (mapLibrary ~= nil and mapLibrary.isBusy())
 	if busy then
 		return false, "busy"
 	end
@@ -2983,13 +3050,14 @@ local function writePointer(t)
 		local parts = {}
 		for _, p in ipairs(x.placements) do
 			parts[#parts + 1] = string.format(
-				"{ rot = %d, mirrorX = %s, mirrorZ = %s, fit = %q, anchorX = %d, anchorZ = %d }",
+				"{ rot = %d, mirrorX = %s, mirrorZ = %s, fit = %q, anchorX = %d, anchorZ = %d%s }",
 				tonumber(p.rot) or 0,
 				p.mirrorX and "true" or "false",
 				p.mirrorZ and "true" or "false",
 				tostring(p.fit or "stretch"),
 				tonumber(p.anchorX) or 0,
-				tonumber(p.anchorZ) or 0
+				tonumber(p.anchorZ) or 0,
+				p.half and string.format(", half = %q, evenSeam = %s", p.half, p.evenSeam and "true" or "false") or ""
 			)
 		end
 		-- fill_height: what ground no placement covers becomes. Absent means
@@ -3237,11 +3305,13 @@ end
 local function phaseDntsSplat(c)
 	local m = loadJob.manifest.map or {}
 	local hasDnts = type(m.dnts) == "table"
+	-- a map can have one detail texture in place of the normals
+	local hasNormals = hasDnts and next(m.dnts.textures or {}) ~= nil
 	local splatPath = sectionFile("splat")
 	if not splatPath and not hasDnts then
 		return true
 	end
-	if hasDnts and not c.dntsChecked then
+	if hasNormals and not c.dntsChecked then
 		c.ticks = (c.ticks or 0) + 1
 		local info = gl.TextureInfo("$ssmf_splat_normals:0")
 		if info and info.xsize and info.xsize > 0 then
@@ -3306,10 +3376,14 @@ end
 -- (dev_tileset_terrain / dev_surface_painter).
 local function phaseSurface(c)
 	local maskPath = sectionFile("surface")
+	local sp = WG.SurfacePainter
 	if not maskPath then
+		-- the open map may have paint of its own
+		if not loadJob.manifest.sections.surface and sp and sp.clearAll and sp.hasMaskState and sp.hasMaskState() then
+			sp.clearAll()
+		end
 		return true
 	end
-	local sp = WG.SurfacePainter
 	if not (sp and sp.loadMask) then
 		loadSkip("surface", "surface painter widget not loaded")
 		return true
@@ -3489,11 +3563,16 @@ end
 -- textures. Files are found by glob; the save side keeps diffuse/ exact.
 local function phaseDiffuse(c)
 	local sec = loadJob.manifest.sections and loadJob.manifest.sections.diffuse
+	local dp = WG.DiffusePainter
 	if not (sec and sec.dir) then
-		diffuseLoadedSlug = loadJob.slug -- nothing on disk for the painter to be missing
+		if not loadJob.here then
+			diffuseLoadedSlug = loadJob.slug -- nothing on disk for the painter to be missing
+		end
+		if dp and dp.loadProject then
+			dp.loadProject({}) -- the open map may have ground squares of its own
+		end
 		return true
 	end
-	local dp = WG.DiffusePainter
 	if not (dp and dp.loadProject) then
 		loadSkip("diffuse", "diffuse painter widget not loaded")
 		return true
@@ -3550,7 +3629,9 @@ local function phaseDiffuse(c)
 	if not res or res.error or ((res.loaded or 0) == 0 and (res.channels or 0) == 0) then
 		loadSkip("diffuse", (res and (res.error or ((res.failed or 0) .. " square(s) failed"))) or "no result reported")
 	else
-		diffuseLoadedSlug = loadJob.slug
+		if not loadJob.here then
+			diffuseLoadedSlug = currentSlug -- a snapshot or a transformed copy stands for its project
+		end
 		loadOk(
 			"diffuse",
 			(res.loaded or 0)
@@ -3558,7 +3639,7 @@ local function phaseDiffuse(c)
 				.. ((res.channels or 0) > 0 and (", " .. res.channels .. " channel(s)") or "")
 		)
 		if (res.failed or 0) > 0 then
-			echoP("WARNING: " .. res.failed .. " diffuse square(s) failed to load")
+			loadSkip("diffuse", res.failed .. " square(s) or channel(s) failed to load")
 		end
 	end
 	return true
@@ -3677,6 +3758,7 @@ local function phaseFeatures(c)
 	loadCarry.features = carried
 	Spring.SendLuaRulesMsg("$feature_clearall$")
 	fp.load(path)
+	Spring.SendLuaRulesMsg("$feature_forget$") -- or one undo would take all of them off again
 	if #carried > 0 then
 		local names = {}
 		for name, n in pairs(missing) do
@@ -3739,7 +3821,10 @@ local function phaseUnits(c)
 		if #parts > 0 then
 			batches[#batches + 1] = table.concat(parts, "|")
 		end
-		if #batches == 0 then
+		if #data.units == 0 then
+			loadOk("units", "none")
+			return true
+		elseif #batches == 0 then
 			loadSkip("units", "no valid entries in units.lua")
 			return true
 		end
@@ -3766,6 +3851,9 @@ local function phaseUnits(c)
 				.. (failed > 0 and (", " .. failed .. " FAILED (unknown def or unit limit)") or "")
 				.. (remapped > 0 and (", " .. remapped .. " remapped to Gaia (team missing/dead)") or "")
 		)
+		if failed > 0 then
+			loadSkip("units", failed .. " unit(s) could not be created")
+		end
 		return true
 	end
 	c.ticks = c.ticks + 1
@@ -3804,6 +3892,7 @@ local function phaseDecalsLights(c)
 				dp.clearAll()
 			end
 			dp.load(decalPath)
+			dp.forgetHistory()
 			loadOk("decals", nil)
 		else
 			loadSkip("decals", "decal placer widget not loaded")
@@ -3815,6 +3904,7 @@ local function phaseDecalsLights(c)
 		local lp = WG.LightPlacer
 		if lp and lp.load then
 			if lp.load(lightPath) then
+				lp.forgetHistory()
 				loadOk("lights", nil)
 			else
 				loadSkip("lights", "light placer rejected the file")
@@ -4017,11 +4107,22 @@ local LOAD_PHASES = {
 	{ name = "startpos+grass", run = phaseStartposGrass },
 }
 
+-- The copy of the replaced map stays when it did not come back whole, for another try.
+local function noteLoadProblems()
+	local names = {}
+	for index, entry in ipairs(loadJob.skipped) do
+		names[index] = entry.name
+	end
+	lastLoadProblems = names[1] and names or nil
+	replacedCopy = lastLoadProblems and loadJob.retryCopy or replacedCopy
+end
+
 local function finishLoad()
 	echoP("PROJECT LOAD COMPLETE: '" .. loadJob.slug .. "'")
 	if #loadJob.skipped > 0 then
 		echoP(#loadJob.skipped .. " section(s) skipped — reasons above")
 	end
+	noteLoadProblems()
 	deletePointer()
 	-- What was loaded from a snapshot differs from the project it belongs to
 	-- until it is saved back, so the session starts out with changes; the
@@ -4029,7 +4130,7 @@ local function finishLoad()
 	local fromAutosave = loadJob.autosaveOf ~= nil
 	-- A transform is an unsaved edit of the project it came from, exactly like
 	-- a snapshot: the session holds it, the project on disk does not yet.
-	local fromTransform = loadJob.transformOf ~= nil
+	local fromTransform = loadJob.transformOf ~= nil or loadJob.here
 	loadJob = nil
 	dirtyCount = (fromAutosave or fromTransform) and 1 or 0
 	autosaveDirtyMark = dirtyCount
@@ -4058,6 +4159,10 @@ end
 
 local function abortLoad(reason)
 	echoP("PROJECT LOAD ABORTED: " .. reason)
+	for index = loadJob.phase + 1, #LOAD_PHASES do
+		loadJob.skipped[#loadJob.skipped + 1] = { name = LOAD_PHASES[index].name, reason = reason }
+	end
+	noteLoadProblems()
 	deletePointer()
 	loadJob = nil
 end
@@ -4122,6 +4227,68 @@ local function runLoadTick()
 		if not LOAD_PHASES[loadJob.phase + 1] then
 			finishLoad()
 		end
+	end
+end
+
+-- Start replaying a project: the one the pointer names, or the scratch project of loadHere.
+local function startLoadJob(ptr, manifest, startPhase)
+	lastLoadProblems = nil
+	-- The pointer's path is PROJECTS_DIR .. slug .. "/". Take the whole slug back
+	-- out, folders included, or FILE > Save writes a new root project.
+	local pointerSlug = tostring(ptr.path):gsub("\\", "/"):gsub("/+$", "")
+	if pointerSlug:sub(1, #PROJECTS_DIR) == PROJECTS_DIR then
+		pointerSlug = pointerSlug:sub(#PROJECTS_DIR + 1)
+	end
+	pointerSlug = validateSlug(pointerSlug) or pointerSlug:match("([^/]+)$") or pointerSlug
+	loadJob = {
+		slug = pointerSlug,
+		dir = ptr.path,
+		sizeX = ptr.size_x,
+		sizeZ = ptr.size_z,
+		transform = (type(ptr.transform) == "table") and ptr.transform or nil,
+		manifest = manifest,
+		phase = startPhase,
+		cursor = {},
+		loaded = {},
+		skipped = {},
+		byteWarned = {},
+		missingWarned = {},
+	}
+	loadCarry.env = nil
+	loadCarry.rules = type(manifest.map) == "table" and type(manifest.map.rules) == "table" and manifest.map.rules
+		or nil
+end
+
+-- The session becomes the project it was restarted for.
+local function adoptLoadedProject(manifest)
+	currentSlug = loadJob.slug
+	-- A snapshot opens as the project it was taken from: FILE > Save writes
+	-- back to that project, the snapshot itself is never a Save target, and
+	-- the sweep spares it while it is the session's origin. A snapshot of a
+	-- canvas that had no project ("") leaves Save asking for a name.
+	if type(manifest.autosave_of) == "string" then
+		autosaveLoadedSlug = loadJob.slug
+		local origin = validateSlug(manifest.autosave_of)
+		loadJob.autosaveOf = origin or ""
+		currentSlug = origin
+		echoP(
+			origin and ("this is an autosave of '" .. origin .. "': FILE > Save writes there")
+				or "this is an autosave of an unsaved canvas: FILE > Save asks for a name"
+		)
+	end
+	-- A transformed copy opens as the project it came from, like a snapshot; a
+	-- canvas with no project still has none.
+	if type(manifest.transform_of) == "string" then
+		local origin = validateSlug(manifest.transform_of)
+		loadJob.transformOf = origin or ""
+		currentSlug = origin
+		echoP(
+			origin and ("transformed map: FILE > Save writes back to '" .. origin .. "'")
+				or "transformed map: FILE > Save asks for a name"
+		)
+	end
+	if loadJob.phase > 0 then
+		echoP(string.format("resuming project load '%s' at phase %d/%d", loadJob.slug, loadJob.phase + 1, #LOAD_PHASES))
 	end
 end
 
@@ -4198,57 +4365,8 @@ local function maybeStartLoad()
 		echoP("phase journal was written by a different version; restarting the load from the beginning")
 		startPhase = 0
 	end
-	-- The pointer's path is PROJECTS_DIR .. slug .. "/". Take the whole slug back
-	-- out, folders included, or FILE > Save writes a new root project.
-	local pointerSlug = tostring(ptr.path):gsub("\\", "/"):gsub("/+$", "")
-	if pointerSlug:sub(1, #PROJECTS_DIR) == PROJECTS_DIR then
-		pointerSlug = pointerSlug:sub(#PROJECTS_DIR + 1)
-	end
-	pointerSlug = validateSlug(pointerSlug) or pointerSlug:match("([^/]+)$") or pointerSlug
-	loadJob = {
-		slug = pointerSlug,
-		dir = ptr.path,
-		sizeX = ptr.size_x,
-		sizeZ = ptr.size_z,
-		transform = (type(ptr.transform) == "table") and ptr.transform or nil,
-		manifest = manifest,
-		phase = startPhase,
-		cursor = {},
-		loaded = {},
-		skipped = {},
-		byteWarned = {},
-		missingWarned = {},
-	}
-	loadCarry.env = nil
-	currentSlug = loadJob.slug
-	-- A snapshot opens as the project it was taken from: FILE > Save writes
-	-- back to that project, the snapshot itself is never a Save target, and
-	-- the sweep spares it while it is the session's origin. A snapshot of a
-	-- canvas that had no project ("") leaves Save asking for a name.
-	if type(manifest.autosave_of) == "string" then
-		autosaveLoadedSlug = loadJob.slug
-		local origin = validateSlug(manifest.autosave_of)
-		loadJob.autosaveOf = origin or ""
-		currentSlug = origin
-		echoP(
-			origin and ("this is an autosave of '" .. origin .. "': FILE > Save writes there")
-				or "this is an autosave of an unsaved canvas: FILE > Save asks for a name"
-		)
-	end
-	-- A transformed copy opens as the project it came from, like a snapshot; a
-	-- canvas with no project still has none.
-	if type(manifest.transform_of) == "string" then
-		local origin = validateSlug(manifest.transform_of)
-		loadJob.transformOf = origin or ""
-		currentSlug = origin
-		echoP(
-			origin and ("transformed map: FILE > Save writes back to '" .. origin .. "'")
-				or "transformed map: FILE > Save asks for a name"
-		)
-	end
-	if loadJob.phase > 0 then
-		echoP(string.format("resuming project load '%s' at phase %d/%d", loadJob.slug, loadJob.phase + 1, #LOAD_PHASES))
-	end
+	startLoadJob(ptr, manifest, startPhase)
+	adoptLoadedProject(manifest)
 end
 
 ----------------------------------------------------------------
@@ -4261,6 +4379,10 @@ end
 local function openProject(slug, opts)
 	if mapLibrary and mapLibrary.isBusy() then
 		echoP("cannot open while the map library is transferring a project")
+		return false
+	end
+	if heldBy then
+		echoP("cannot open a project while the " .. heldBy .. " is working on the map")
 		return false
 	end
 	if job then
@@ -4342,6 +4464,105 @@ local function openProject(slug, opts)
 	return true
 end
 
+-- Take what the editor's tools have put on the map off again, all but the ground and its paint,
+-- and forget their history: an undo would put the old objects onto the new ground.
+local function clearLayers()
+	replacedCopy = nil
+	Spring.SendLuaRulesMsg("$feature_clearall$")
+	Spring.SendLuaRulesMsg("$feature_forget$")
+	Spring.SendLuaRulesMsg("$metal_clear$")
+	local grass = WG.grassgl4
+	if grass and grass.clearGrass and grass.hasGrass() then
+		-- clearing turns on the edit mode, which takes every click on the map
+		local wasEdit = grass.isEditMode()
+		grass.clearGrass()
+		if not wasEdit then
+			grass.disableEditMode()
+		end
+	end
+	local starts = WG.StartPosTool
+	if starts then
+		starts.clearAllPositions()
+		starts.clearAllStartboxes()
+	end
+	-- a normal game would end without its units
+	local isEditorSession = tostring(Spring.GetModOptions().editor_sandbox or "") == "1"
+	for tool, clear in pairs({
+		DecalPlacer = "clearAll",
+		LightPlacer = "clearAll",
+		WeatherBrush = "clearAllPersistent",
+		SplatPainter = "reset",
+		UnitPlacerTool = isEditorSession and "clearAll" or nil,
+		MapLabels = "clearProject",
+	}) do
+		if WG[tool] and WG[tool][clear] then
+			WG[tool][clear]()
+		end
+	end
+	Spring.SendLuaRulesMsg("$unit_forget$")
+	Spring.SendLuaRulesMsg("$clone_forget$")
+	for _, tool in ipairs({ "LightPlacer", "GrassBrush" }) do
+		if WG[tool] and WG[tool].forgetHistory then
+			WG[tool].forgetHistory()
+		end
+	end
+end
+
+-- Takes the scratch project of the map that is about to be replaced; the one before it goes.
+---@return boolean ok
+local function keepReplacedCopy(slug)
+	replacedCopy = nil
+	if projectExists(REPLACED_SLUG) and not deleteProject(REPLACED_SLUG) then
+		return false
+	end
+	return moveProject(slug, REPLACED_SLUG)
+end
+
+---Replaces the open map with a project of the same size, without the restart openProject needs.
+---@param slug string
+---@param opts { transform: table?, replacedCopy: string? }? transform as in openProject; replacedCopy is a
+--- scratch project that holds the map as it is now, whose files move to REPLACED_SLUG.
+---@return boolean accepted, string? reason
+local function loadHere(slug, opts)
+	if job or loadJob or heldBy or (mapLibrary and mapLibrary.isBusy()) then
+		return false, "a project save or load is running"
+	elseif not isLocalSession() then
+		return false, "project loading needs a local singleplayer session"
+	end
+	local retryCopy = slug == replacedCopy and slug or nil
+	local dir = PROJECTS_DIR .. (retryCopy and REPLACED_SLUG or slug) .. "/"
+	local manifest = readPrevManifest(dir)
+	local ok, why = validateManifest(manifest)
+	if not (ok and manifest) then
+		return false, why
+	end
+	local map = manifest.map
+	if map.size_x * ELMOS_PER_UNIT ~= Game.mapSizeX or map.size_z * ELMOS_PER_UNIT ~= Game.mapSizeZ then
+		return false, "the open map has another size"
+	end
+	local copy = opts and opts.replacedCopy
+	if copy and not keepReplacedCopy(copy) then
+		return false, "the copy of the open map could not be kept"
+	end
+	local pointer = {
+		path = dir,
+		size_x = map.size_x,
+		size_z = map.size_z,
+		phase = 0,
+		phases = #LOAD_PHASES,
+		transform = opts and opts.transform,
+	}
+	if not writePointer(pointer) then
+		return false, "failed to write " .. POINTER_PATH
+	end
+	clearLayers()
+	loadCarry = {}
+	startLoadJob(pointer, manifest, 0)
+	loadJob.here, loadJob.retryCopy = true, retryCopy
+	replacedCopy = copy
+	return true
+end
+
 -- Job driver. DrawScreenPost, not DrawScreen: the handler skips DrawScreen while
 -- the interface is hidden, which FOCUS MODE does on purpose. Nothing here reads
 -- the screen (the thumbnail renders to its own FBO).
@@ -4350,7 +4571,9 @@ function widget:DrawScreenPost()
 		pollUnitsWaiter()
 	end
 	if loadJob then
+		stepRunning = true
 		runLoadTick()
+		stepRunning = false
 	end
 	if not job then
 		return
@@ -4360,7 +4583,9 @@ function widget:DrawScreenPost()
 		finishSave()
 		return
 	end
+	stepRunning = true
 	local ok, done = pcall(step.run)
+	stepRunning = false
 	if not ok then
 		echoP("ERROR in step '" .. step.name .. "': " .. tostring(done))
 		if step.name == "manifest" then
@@ -4369,6 +4594,10 @@ function widget:DrawScreenPost()
 			sectionSkip(step.name, "error: " .. tostring(done), true)
 		end
 		done = true
+	end
+	if job.uploadBlocked then
+		job.uploadBlocked = nil
+		job.blockedSteps[step.name] = true
 	end
 	if done then
 		job.step = job.step + 1
@@ -4408,7 +4637,7 @@ local exportIO = {
 
 -- FILE > EXPORT MAP: the SAVED project translated to map archive files under EXPORTS_DIR
 -- (common/map_export.lua). Unsaved edits are not in it: the panel saves first.
--- opts: { name, version, description, author }. Returns the report, or nil and why.
+-- opts: { name, version, description, author, folder, ownPictures }. Returns the report, or nil and why.
 local function exportProject(slug, opts)
 	opts = opts or {}
 	if job or loadJob then
@@ -4429,7 +4658,7 @@ local function exportProject(slug, opts)
 	end
 	local name = (opts.name and opts.name ~= "") and opts.name or manifest.name or valid:match("([^/]+)$")
 	local version = (opts.version and opts.version ~= "") and opts.version or "1.0"
-	local out = EXPORTS_DIR .. MapExport.fileBase(name, version) .. "/"
+	local out = (opts.folder or EXPORTS_DIR) .. MapExport.fileBase(name, version) .. "/"
 
 	-- A re-export replaces the last one: remove exactly the files it wrote (a raw listing can
 	-- miss files written earlier this session), so a section deleted since does not linger.
@@ -4453,6 +4682,7 @@ local function exportProject(slug, opts)
 		description = opts.description,
 		author = opts.author,
 		assetDirs = { "Terraform Brush/SkyBoxes", rampDir() },
+		ownPictures = opts.ownPictures,
 	})
 	-- What the game can check and the translator cannot: the named feature defs exist.
 	local refs = report.references
@@ -4565,6 +4795,13 @@ function widget:Initialize()
 		openStaged = function(slug, opts)
 			return openProject(slug, { transform = opts and opts.transform, staging = true })
 		end,
+		-- loadHere(slug, { transform, replacedCopy }) -> accepted, reason
+		loadHere = loadHere,
+		-- The replacedCopy of the last loadHere, nil once anything else has replaced the map.
+		replacedCopy = function()
+			return replacedCopy
+		end,
+		clearLayers = clearLayers,
 		-- One known slug's entry, read from its manifest rather than found by
 		-- walking folders, so a project that landed this session is visible.
 		describe = describeProject,
@@ -4585,17 +4822,43 @@ function widget:Initialize()
 		current = function()
 			return currentSlug
 		end,
+		-- The session holds a different map from here on: the next Save asks for a name.
+		detach = function()
+			currentSlug = nil
+			loadCarry = {}
+		end,
+		-- hold(who) keeps saves and opens away until release(), for work on the map that
+		-- takes several frames. Check isBusy() first.
+		hold = function(who)
+			heldBy = who
+		end,
+		release = function()
+			heldBy = nil
+		end,
 		-- Unsaved changes. Tools call markDirty when they change the map; the
 		-- terraform UI polls the terrain version for the heightmap. Cleared by
 		-- a finished save or load.
-		markDirty = function(_source)
-			if loadJob or job or os.clock() < dirtyGraceUntil then
+		markDirty = function(source)
+			if stepRunning then
 				return
 			end
-			dirtyCount = dirtyCount + 1
+			if source ~= "terrain" then
+				editCount = editCount + 1
+			end
+			if not loadJob and os.clock() >= dirtyGraceUntil then
+				dirtyCount = dirtyCount + 1
+			end
 		end,
 		isDirty = function()
 			return dirtyCount > 0
+		end,
+		-- Goes up with every edit, also while a save reads the map: compare two values to
+		-- learn whether the map has changed in between. The ground counts at once here, as
+		-- the terraform UI reports it late.
+		editCount = function()
+			---@type table?
+			local tb = WG.TerraformBrush
+			return editCount + (tb and tb.getTerrainVersion and tb.getTerrainVersion() or 0)
 		end,
 		-- (phase, total, phaseName) of the running load, nil when idle: the
 		-- status strip draws a LOADING bar from it after the restart.
@@ -4616,7 +4879,7 @@ function widget:Initialize()
 			local step = math.min(job.step, #STEPS)
 			return step, #STEPS, STEPS[step] and STEPS[step].name or "", job.autosave and "autosave" or "save"
 		end,
-		-- Completed receipt {done, ok, slug, uploadReady}; same object returned by save.
+		-- Completed receipt {done, ok, slug, uploadReady, incomplete}; same object returned by save.
 		lastSave = function()
 			return lastSaveInfo
 		end,
@@ -4635,10 +4898,14 @@ function widget:Initialize()
 		-- callback(entries) on success, callback(nil, reason) on failure
 		requestUnits = requestUnits,
 		isBusy = function()
-			return job ~= nil or loadJob ~= nil or mapLibrary.isBusy()
+			return job ~= nil or loadJob ~= nil or heldBy ~= nil or mapLibrary.isBusy()
 		end,
 		isLoading = function()
 			return loadJob ~= nil
+		end,
+		-- Names of the parts that the last load could not put on the map, nil when it lost nothing.
+		lastLoadProblems = function()
+			return lastLoadProblems
 		end,
 	}
 	-- A transform's staging folder must outlive its own load: the start script

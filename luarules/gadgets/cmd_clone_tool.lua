@@ -53,6 +53,7 @@ local CLONE_FEATURES_CLEAR_HEADER = "$clone_features_clear$"
 local CLONE_FEATURES_CLEAR_HEADER_LEN = #CLONE_FEATURES_CLEAR_HEADER
 local CLONE_UNDO_HEADER = "$clone_undo$"
 local CLONE_REDO_HEADER = "$clone_redo$"
+local CLONE_FORGET_HEADER = "$clone_forget$"
 local CLONE_TBEGIN_HEADER = "$clone_tbegin$"
 local CLONE_TBEGIN_HEADER_LEN = #CLONE_TBEGIN_HEADER
 local CLONE_TGRID_HEADER = "$clone_tgrid$"
@@ -228,10 +229,12 @@ local function handleFeaturesClear(payload)
 	local x2 = tonumber(parts[3]) or 0
 	local z2 = tonumber(parts[4]) or 0
 
+	-- A paused game goes on listing destroyed features; the feature placer remembers them for its saves.
+	local destroy = GG.FeaturePlacer and GG.FeaturePlacer.destroyFeature or spDestroyFeature
 	local feats = spGetFeaturesInRectangle(x1, z1, x2, z2)
 	if feats then
 		for _, fid in ipairs(feats) do
-			spDestroyFeature(fid)
+			destroy(fid)
 		end
 	end
 end
@@ -517,6 +520,16 @@ function gadget:RecvLuaMsg(msg, playerID)
 			return true
 		end
 		handleRedo()
+		return true
+	end
+
+	-- Forget the history: the ground it belongs to has been replaced
+	if msg == CLONE_FORGET_HEADER then
+		if not isAllowed(certified) then
+			return true
+		end
+		undoStack, redoStack = {}, {}
+		SendToUnsynced("CloneToolStacks", 0, 0)
 		return true
 	end
 

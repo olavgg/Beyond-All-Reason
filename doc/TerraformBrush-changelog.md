@@ -4,6 +4,30 @@ Release history for the Terraform Brush map-editing suite.
 
 Version numbers follow the improvements-branch scheme (`tf-brush-improvements-N`): branch `N` corresponds to release `1.N`. Only versions merged into the upstream Beyond All Reason repository are listed as releases. Intermediate development branches that were folded into a later release are noted separately.
 
+## Unreleased
+
+### New
+
+- **FILE > Generate World...** builds a whole map from a landscape, a world and a few sliders: eroded ground, fair start positions, metal, vents, trees and rocks, painted ground and light. A picture shows the result beforehand.
+- **FILE > Mirror Map...** makes one side of the map from the other, as a mirror image or a half turn, across the middle or from corner to corner. The last mirror can be taken back.
+- **FILE > Play this Map...** checks the map, writes a finished map file in the game and starts a game on it, alone or against AI players.
+- The minimap shows painted ground.
+
+### Improvements
+
+- Saves and autosaves copy DIFFUSE squares that did not change since the last save instead of encoding them again.
+- DIFFUSE squares have mipmaps, so painted ground no longer shimmers from far away.
+- Loaded DIFFUSE squares take half the video memory until a layer covers them.
+- Saving a compiled map as a project keeps its wind, tide, gravity and ground hardness, and an exported map has them. A map without a tide of its own is exported with one of 15, so tidal generators work.
+
+### Fixes
+
+- Undo after an imported heightmap no longer brings back pieces of the ground from before.
+- Undo after clearing all metal spots no longer brings old ones back.
+- A project keeps the transparency, tint and alignment of its decals.
+- Start positions, grass, weather and what the Clone tool pastes count as unsaved changes.
+- A save in a paused game no longer brings back features and units that were removed.
+
 ## 1.20.1 - 2026-11-24
 
 ### Fixes

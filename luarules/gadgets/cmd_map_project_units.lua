@@ -75,7 +75,8 @@ local function exportAllUnits()
 		local def = defID and UnitDefs[defID]
 		---@type number?, number?, number?
 		local x, _, z = Spring.GetUnitPosition(uid)
-		if def and x then
+		-- a dead unit stays on the list until the next sim frame, which a paused game does not have
+		if def and x and not Spring.GetUnitIsDead(uid) then
 			-- a MISSION unit (Unit Placer, "mission_team" >= 0) keeps its mission team number as
 			-- a 7th field, so a load freezes it again and the mission editor can take it
 			local missionTeam = Spring.GetUnitRulesParam(uid, "mission_team")

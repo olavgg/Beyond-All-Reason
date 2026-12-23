@@ -1,0 +1,40 @@
+<rml>
+<head>
+	<link type="text/rcss" href="/luaui/RmlWidgets/terraform_shared/styles.rcss" />
+	<link type="text/rcss" href="/modules/worldgen/rml_widgets/gui_world_generator/gui_world_generator.rcss" />
+	<link type="text/rcss" href="gui_map_build.rcss" />
+</head>
+<body data-model="map_build_model">
+<div id="mb-window" class="wg-window mb-window" data-if="open">
+	<div class="wg-header">
+		<handle class="wg-title" move_target="mb-window">{{text.title}}</handle>
+		<div class="wg-close" data-event-click="close()"><img src="/luaui/images/terraform_brush/close.png" /></div>
+	</div>
+	<div class="wg-row">
+		<div class="wg-label mb-name">{{name}}</div>
+		<div class="mb-version">{{text.version}}</div>
+		<div class="wg-step" data-event-click="changeVersion(-1)">-</div>
+		<div class="wg-number">{{version}}</div>
+		<div class="wg-step" data-event-click="changeVersion(1)">+</div>
+	</div>
+	<div class="wg-note">{{projectNote}}</div>
+	<div class="wg-note" data-if="replaces">{{text.replaces}}</div>
+	<div class="wg-section">{{text.check}}</div>
+	<div class="mb-finding" data-for="finding : findings" data-class-mb-good="finding.good">{{finding.sentence}}</div>
+	<div class="wg-section">{{text.opponents}}</div>
+	<div class="wg-chips">
+		<div class="wg-chip mb-half" data-for="item : opponents" data-class-wg-on="item.id == opponent" data-event-click="choose(item.id)">{{item.name}}</div>
+	</div>
+	<div data-if="!busy">
+		<div class="wg-button wg-main" data-event-click="build(true)">{{text.play}}</div>
+		<div class="wg-button" data-event-click="build(false)">{{text.onlyBuild}}</div>
+	</div>
+	<div class="wg-progress" data-if="busy">
+		<div class="wg-bar" data-style-width="progress + '%'"></div>
+		<div class="wg-stage mb-stage">{{stage}}</div>
+	</div>
+	<div class="wg-note" data-if="result != ''">{{result}}</div>
+	<div class="wg-failure" data-if="failure != ''">{{failure}}</div>
+</div>
+</body>
+</rml>

@@ -2981,6 +2981,180 @@
 			"refundNotification": "Remaining budget will be refunded as Metal.",
 			"remainingResourcesWarning": "Use the Base Budget to instantly spawn structures within range",
 			"unallocatedBudget": "Quick Start enabled: use your Base Budget first"
+		},
+		"mapBuild": {
+			"built": "The map is in %{file}.",
+			"check": "MAP CHECK",
+			"failures": {
+				"busy": "The map is still being saved, opened or generated. Try again when that is done.",
+				"cannotWrite": "Stopped: %{path} cannot be written. The disk may be full, or the file is in use.",
+				"noGround": "Stopped: the ground picture %{x}, %{z} cannot be read.",
+				"noMemory": "Stopped: the graphics card has too little memory left.",
+				"noMinimap": "Stopped: the minimap could not be drawn.",
+				"noPicture": "Stopped: the graphics card did not return the compressed ground.",
+				"noShader": "Stopped: the ground cannot be compressed on this graphics card.",
+				"notExported": "Stopped: the project could not be exported. The log file says why.",
+				"notSaved": "Stopped: the project could not be saved.",
+				"unexpected": "Stopped by an error. The log file has the details."
+			},
+			"findings": {
+				"noMetal": "There is no metal on the map.",
+				"noStarts": "There are no start positions.",
+				"none": "No problems found.",
+				"oneStart": "There is only one start position.",
+				"startMetal": "Start positions with little metal nearby: %{count}",
+				"startSteep": "Start positions on steep ground: %{count}",
+				"startWater": "Start positions under water: %{count}",
+				"terrainTypes": "This map has ground that slows units or speeds them up. The new map will not have it.",
+				"unevenMetal": "One side has %{percent}% less metal near it than another.",
+				"unreachable": "Start positions that cannot be reached over land: %{count}"
+			},
+			"menu": "Play this Map...",
+			"newProject": "Saves the map as the new project '%{project}' first.",
+			"onlyBuild": "Only build the map file",
+			"openProject": "Saves the project '%{project}' first.",
+			"opponent": {
+				"ai": "Against AI",
+				"alone": "Alone"
+			},
+			"opponents": "OPPONENTS",
+			"play": "Build and play",
+			"replaces": "Replaces the file of this version. Choose a new number for a map that others already have.",
+			"stages": {
+				"done": "Done",
+				"export": "Collecting the parts of the map",
+				"ground": "Compressing the ground",
+				"heights": "Writing the heights",
+				"pack": "Packing the map file",
+				"save": "Saving the project"
+			},
+			"title": "Play this Map",
+			"version": "Version"
+		},
+		"mapMirror": {
+			"apply": "Mirror the map",
+			"confirm": "Replace the striped side",
+			"confirmTakeBack": "Bring the old map back",
+			"copies": "THE OTHER SIDE BECOMES",
+			"copy": {
+				"mirror": "A mirror image",
+				"turn": "A half turn"
+			},
+			"copyNote": {
+				"mirror": "What one player has on the left, the opponent has on the right.",
+				"turn": "Every player has the same on the left and the same on the right."
+			},
+			"failures": {
+				"busy": "The map is still being saved, opened or generated. Try again when that is done.",
+				"incomplete": "Some parts of the map could not be rebuilt and are missing. The log file says which ones and why. Solve that first, then take back the last mirror or open your project again.",
+				"replay": "This is a replay, so the map cannot be changed. Open the map in a game of your own.",
+				"size": "Only maps of 4 to 32 units on each side can be mirrored.",
+				"stopped": "Stopped. The map was not changed. The log file says why."
+			},
+			"keep": "FINISHED SIDE",
+			"menu": "Mirror Map...",
+			"restarts": "Restarts the game on the mirrored map.",
+			"side": {
+				"e": "East",
+				"n": "North",
+				"ne": "North-east",
+				"nw": "North-west",
+				"s": "South",
+				"se": "South-east",
+				"sw": "South-west",
+				"w": "West"
+			},
+			"squareOnly": "A corner needs a map that is as wide as it is deep.",
+			"stages": {
+				"copy": "Copying the finished side",
+				"place": "Rebuilding the map",
+				"save": "Reading the map"
+			},
+			"stripes": "The striped side of the map is replaced.",
+			"takeBack": "Take back the last mirror",
+			"takeBackNote": "Brings back the map from before it, without anything done since.",
+			"title": "Mirror Map",
+			"wait": "Do not change the map until this is done."
+		},
+		"worldGenerator": {
+			"confirm": "Replace the whole map",
+			"createMap": "Create a %{width} x %{height} map",
+			"facts": "%{starts} start positions, %{metal} metal spots, %{vents} vents, %{water}% water",
+			"failures": {
+				"busy": "The map is still being saved, opened or built. Try again when that is done.",
+				"cannotWrite": "Stopped: %{path} cannot be written.",
+				"noCheats": "Stopped: cheats could not be turned on, and the editor needs them.",
+				"noHeights": "Stopped: the new ground did not arrive in the game.",
+				"noPainter": "Stopped: the Diffuse Painter widget is off, so the ground could not be painted.",
+				"noRestart": "The game cannot be restarted onto a new map.",
+				"noShader": "Stopped: the ground cannot be painted on this graphics card.",
+				"notPainted": "Stopped: a part of the ground could not be painted.",
+				"unexpected": "Stopped by an error. The log file has the details."
+			},
+			"generate": "Generate on this map",
+			"landscape": "LANDSCAPE",
+			"landscapes": {
+				"atoll": "Atoll",
+				"canyons": "Canyons",
+				"craters": "Craters",
+				"highlands": "Highlands",
+				"hills": "Hills",
+				"islands": "Islands",
+				"mountains": "Mountains",
+				"river": "River",
+				"volcano": "Volcano"
+			},
+			"menu": "Generate World...",
+			"newSeed": "Another one",
+			"perSide": "Players per side",
+			"seed": "Seed",
+			"shape": "SHAPE",
+			"sides": "SIDES",
+			"size": "MAP SIZE",
+			"sizeOpen": "Same size as the open map.",
+			"sizeOther": "Reloads onto a new map of this size.",
+			"sliders": {
+				"erosion": "Erosion",
+				"featureScale": "Landform size",
+				"hilliness": "Height",
+				"islandness": "Sea around the edge",
+				"jaggedness": "Cliffs",
+				"metalDensity": "Metal",
+				"roughness": "Detail",
+				"scenery": "Trees and rocks",
+				"waterLevel": "Water"
+			},
+			"stages": {
+				"done": "Done",
+				"erosion": "Letting rain and time work",
+				"ground": "Shaping the land",
+				"heights": "Building the ground",
+				"layout": "Finding start positions",
+				"painting": "Painting the ground",
+				"resources": "Placing metal",
+				"scenery": "Planting trees and placing rocks"
+			},
+			"surprise": "Surprise me",
+			"symmetries": {
+				"mirrorx": "Left and right",
+				"mirrorz": "Top and bottom",
+				"none": "No symmetry",
+				"quad": "Four mirrored",
+				"rot180": "Two rotated",
+				"rot90": "Four rotated"
+			},
+			"theme": "WORLD",
+			"themes": {
+				"alien": "Alien",
+				"desert": "Desert",
+				"grassland": "Grassland",
+				"mars": "Mars",
+				"moon": "Moon",
+				"snow": "Snow",
+				"tropical": "Tropical",
+				"volcanic": "Volcanic"
+			},
+			"title": "World Generator"
 		}
 	},
 	"cmd": {
