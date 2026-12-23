@@ -20,6 +20,7 @@ local function loadGfxRows(opts)
 	end
 	local restarts = {}
 	local luaRulesMsgs = {}
+	local widgetCalls = {}
 	local gpu = loadGpuModule(opts.glRenderer or "NVIDIA GeForce RTX 3090/PCIe/SSE2", opts.gpuVendor or "Nvidia")
 	local env = {
 		Platform = {
@@ -110,7 +111,15 @@ local function loadGfxRows(opts)
 		},
 		widgetHandler = {
 			configData = {},
-			EnableWidget = function() end,
+			FindWidget = function(_, name)
+				return name
+			end,
+			RemoveWidget = function(_, widget)
+				widgetCalls[#widgetCalls + 1] = "remove " .. widget
+			end,
+			EnableWidget = function(_, name)
+				widgetCalls[#widgetCalls + 1] = "enable " .. name
+			end,
 		},
 		Game = {
 			mapName = "TestMap",
@@ -138,8 +147,8 @@ local function loadGfxRows(opts)
 		applyOptionValue = function() end,
 		saveOptionValue = function() end,
 		loadWidgetData = function() end,
-		GetWidgetToggleValue = function()
-			return false
+		GetWidgetToggleValue = function(name)
+			return opts.wantedWidgets ~= nil and opts.wantedWidgets[name] or false
 		end,
 		applyFilter = function() end,
 		onListChanged = function() end,
@@ -152,7 +161,14 @@ local function loadGfxRows(opts)
 			byId[row.id] = row
 		end
 	end
-	return { rows = rows, byId = byId, configInts = configInts, restarts = restarts, luaRulesMsgs = luaRulesMsgs }
+	return {
+		rows = rows,
+		byId = byId,
+		configInts = configInts,
+		restarts = restarts,
+		luaRulesMsgs = luaRulesMsgs,
+		widgetCalls = widgetCalls,
+	}
 end
 
 describe("Vulkan renderer detection in gpu.lua", function()
@@ -269,6 +285,29 @@ describe("Vulkan rows in options/rows/gfx.lua", function()
 			startScript = matchingScript,
 		})
 		assert.is_false(zinkGl.byId.vulkan_renderer_restart.visible())
+	end)
+
+	it("reloads the wanted deferred widgets only when path tracing starts or stops", function()
+		local ctx = loadGfxRows({
+			vulkanSupported = true,
+			glRenderer = "Vulkan 1.4 (NVIDIA GeForce RTX 3090)",
+			configInts = { VulkanRenderer = 1, VulkanQuality = 3, VulkanRTXPathTracing = 1 },
+			wantedWidgets = { ["Bloom Shader Deferred"] = 0.5 },
+		})
+		local reload = { "remove Bloom Shader Deferred", "enable Bloom Shader Deferred" }
+		local pathTracing, quality = ctx.byId.vulkan_rtx_pathtracing, ctx.byId.vulkan_quality
+
+		pathTracing.onchange(pathTracing, 3)
+		quality.onchange(quality, 2)
+		assert.are.same({}, ctx.widgetCalls)
+
+		pathTracing.onchange(pathTracing, 1)
+		assert.are.equal(0, ctx.configInts.VulkanRTXPathTracing)
+		assert.are.same(reload, ctx.widgetCalls)
+
+		pathTracing.onchange(pathTracing, 2)
+		quality.onchange(quality, 1)
+		assert.are.equal(6, #ctx.widgetCalls)
 	end)
 
 	it("requires two clicks to confirm and sends restart_with_state during a running match", function()
