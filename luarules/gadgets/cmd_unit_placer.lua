@@ -33,6 +33,8 @@ end
 --       turn live units into mission units (1, each keeps its team as its mission team) or
 --       mission units back into live ones (0), in place, as one stroke
 --   $unit_place_undo$   /   $unit_place_redo$
+--   $unit_forget$
+--       drops the undo history, for when the ground it belongs to has been replaced
 -- Back (here -> LuaUI, through the unsynced half):
 --   unit_placer_history(undoCount, redoCount) after every change
 --   unit_placer_remap(oldID, newID) for every unit created again (undo, redo, transform), so
@@ -80,6 +82,7 @@ local CLEARALL_HEADER = "$unit_clearall$"
 local MISSION_HEADER = "$unit_mission$"
 local UNDO_HEADER = "$unit_place_undo$"
 local REDO_HEADER = "$unit_place_redo$"
+local FORGET_HEADER = "$unit_forget$"
 local MAX_STROKES = 100
 local FACING_OK = { [0] = true, [1] = true, [2] = true, [3] = true }
 --- Id pairs per remap message to LuaUI.
@@ -178,7 +181,8 @@ end
 --- What it takes to create a unit again: its type, where it stands, its facing, its team.
 ---@return table|nil { unitID, def, x, z, facing, team }
 local function capture(unitID)
-	if not Spring.ValidUnitID(unitID) then
+	-- a dead unit stays in GetAllUnits until the next sim frame, which a paused game does not have
+	if not Spring.ValidUnitID(unitID) or Spring.GetUnitIsDead(unitID) then
 		return nil
 	end
 	local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
@@ -440,7 +444,8 @@ function gadget:RecvLuaMsg(msg, playerID)
 	local isTransform = startsWith(msg, TRANSFORM_HEADER)
 	local isClear = startsWith(msg, CLEARALL_HEADER)
 	local isMission = startsWith(msg, MISSION_HEADER)
-	if not (isPlace or isRemove or isTransform or isClear or isMission or msg == UNDO_HEADER or msg == REDO_HEADER) then
+	local isHistory = msg == UNDO_HEADER or msg == REDO_HEADER or msg == FORGET_HEADER
+	if not (isPlace or isRemove or isTransform or isClear or isMission or isHistory) then
 		return
 	end
 	if not allowed() then
@@ -451,6 +456,8 @@ function gadget:RecvLuaMsg(msg, playerID)
 		undo()
 	elseif msg == REDO_HEADER then
 		redo()
+	elseif msg == FORGET_HEADER then
+		undoStack, redoStack = {}, {}
 	elseif isPlace then
 		local strokeId, teamText, body = msg:sub(#PLACE_HEADER + 1):match("^([%w_%.]+)|(m?%d+)|(.*)$")
 		local missionTeam = teamText and teamText:sub(1, 1) == "m" and tonumber(teamText:sub(2)) or nil

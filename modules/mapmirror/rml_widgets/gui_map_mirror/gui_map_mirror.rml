@@ -1,0 +1,40 @@
+<rml>
+<head>
+	<link type="text/rcss" href="/luaui/RmlWidgets/terraform_shared/styles.rcss" />
+	<link type="text/rcss" href="/modules/worldgen/rml_widgets/gui_world_generator/gui_world_generator.rcss" />
+	<link type="text/rcss" href="gui_map_mirror.rcss" />
+</head>
+<body data-model="map_mirror_model">
+<div id="mm-window" class="wg-window mm-window" data-if="open">
+	<div class="wg-header">
+		<handle class="wg-title" move_target="mm-window">{{text.title}}</handle>
+		<div class="wg-close" data-event-click="close()"><img src="/luaui/images/terraform_brush/close.png" /></div>
+	</div>
+	<div class="wg-section">{{text.keep}}</div>
+	<div class="wg-chips">
+		<div class="wg-chip mm-side" data-for="item : sides" data-class-wg-on="item.id == side" data-class-mm-off="item.off" data-event-click="chooseSide(item.id)">{{item.name}}</div>
+	</div>
+	<div class="wg-note" data-if="!isSquare">{{text.squareOnly}}</div>
+	<div class="wg-note">{{text.stripes}}</div>
+	<div class="wg-section">{{text.copies}}</div>
+	<div class="wg-chips">
+		<div class="wg-chip mm-copy" data-for="item : copies" data-class-wg-on="item.id == copy" data-event-click="chooseCopy(item.id)">{{item.name}}</div>
+	</div>
+	<div class="wg-note mm-explain">{{copyNote}}</div>
+	<div class="wg-note" data-if="restarts">{{text.restarts}}</div>
+	<div data-if="!busy">
+		<div class="wg-button wg-main" data-class-wg-warn="armed == 'mirror'" data-event-click="press('mirror')">{{applyText}}</div>
+		<div data-if="canTakeBack">
+			<div class="wg-button" data-class-mm-warn="armed == 'takeBack'" data-event-click="press('takeBack')">{{takeBackText}}</div>
+			<div class="wg-note">{{text.takeBackNote}}</div>
+		</div>
+	</div>
+	<div class="wg-progress" data-if="busy">
+		<div class="wg-bar" data-style-width="progress + '%'"></div>
+		<div class="wg-stage mm-stage">{{stage}}</div>
+	</div>
+	<div class="wg-note" data-if="busy">{{text.wait}}</div>
+	<div class="wg-failure" data-if="failure != ''">{{failure}}</div>
+</div>
+</body>
+</rml>

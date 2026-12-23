@@ -793,6 +793,18 @@ local function destroySplatTexture()
 	end
 end
 
+local function resetSplats()
+	destroySplatTexture()
+	for _, t in ipairs(undoStack) do
+		glDeleteTexture(t)
+	end
+	undoStack = {}
+	for _, t in ipairs(redoStack) do
+		glDeleteTexture(t)
+	end
+	redoStack = {}
+end
+
 -- ============ PAINT OPERATION ============
 
 local function paintBrushStroke(worldX, worldZ, rotDeg)
@@ -997,15 +1009,7 @@ local function executeLoadSplats(path)
 		-- A texture the painter sized itself (painted or opened before this load):
 		-- rebuild it at the project's size. Undo snapshots are the old size and
 		-- would swap a wrong-sized texture in, so they go too.
-		destroySplatTexture()
-		for _, t in ipairs(undoStack) do
-			glDeleteTexture(t)
-		end
-		undoStack = {}
-		for _, t in ipairs(redoStack) do
-			glDeleteTexture(t)
-		end
-		redoStack = {}
+		resetSplats()
 	end
 	if not fboTex then
 		if not initSplatTexture(info.xsize, info.ysize) then
@@ -1329,22 +1333,15 @@ function widget:Initialize()
 		setTilesetPreviewEnabled = setTilesetPreviewEnabled,
 		undo = splatUndo,
 		redo = splatRedo,
+		---Drops everything painted, with its history, so the map's own distribution shows again.
+		reset = resetSplats,
 	}
 end
 
 function widget:Shutdown()
 	invalidateDrawCache()
-	destroySplatTexture()
+	resetSplats()
 	destroyShaders()
-	-- Free undo/redo snapshot textures
-	for _, t in ipairs(undoStack) do
-		glDeleteTexture(t)
-	end
-	undoStack = {}
-	for _, t in ipairs(redoStack) do
-		glDeleteTexture(t)
-	end
-	redoStack = {}
 	widgetHandler:RemoveAction("splatpaint")
 	widgetHandler:RemoveAction("splatpaintoff")
 	widgetHandler:RemoveAction("splatexport")

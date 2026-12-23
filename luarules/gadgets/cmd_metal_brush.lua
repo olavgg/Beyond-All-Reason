@@ -524,6 +524,7 @@ function gadget:RecvLuaMsg(msg, playerID)
 				end
 			end
 		end
+		undoStack, redoStack = {}, {}
 		local allUnits = Spring.GetAllUnits()
 		if allUnits then
 			local exDefs = getExtractorDefs()

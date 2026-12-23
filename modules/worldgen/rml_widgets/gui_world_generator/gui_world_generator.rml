@@ -1,0 +1,71 @@
+<rml>
+<head>
+	<link type="text/rcss" href="/luaui/RmlWidgets/terraform_shared/styles.rcss" />
+	<link type="text/rcss" href="gui_world_generator.rcss" />
+</head>
+<body data-model="world_generator_model">
+<div id="wg-window" class="wg-window" data-if="open">
+	<div class="wg-header">
+		<handle class="wg-title" move_target="wg-window">{{text.title}}</handle>
+		<div class="wg-close" data-event-click="close()"><img src="/luaui/images/terraform_brush/close.png" /></div>
+	</div>
+	<div class="wg-columns">
+		<div class="wg-left">
+			<div class="wg-picture">
+				<img data-attr-src="picture" data-if="picture != ''" data-style-width="pictureWidth + 'dp'" data-style-height="pictureHeight + 'dp'" />
+			</div>
+			<div class="wg-facts">{{facts}}</div>
+			<div class="wg-row">
+				<div class="wg-label">{{text.seed}} {{seed}}</div>
+				<div class="wg-button wg-half" data-event-click="newSeed()">{{text.newSeed}}</div>
+			</div>
+			<div class="wg-button" data-event-click="surprise()">{{text.surprise}}</div>
+			<div class="wg-section">{{text.size}}</div>
+			<div class="wg-row">
+				<div class="wg-step" data-event-click="resize('sizeX', -1)">-</div>
+				<div class="wg-number">{{sizeX}}</div>
+				<div class="wg-step" data-event-click="resize('sizeX', 1)">+</div>
+				<div class="wg-times">x</div>
+				<div class="wg-step" data-event-click="resize('sizeZ', -1)">-</div>
+				<div class="wg-number">{{sizeZ}}</div>
+				<div class="wg-step" data-event-click="resize('sizeZ', 1)">+</div>
+			</div>
+			<div class="wg-note">{{sizeNote}}</div>
+			<div class="wg-button wg-main" data-class-wg-warn="confirming" data-if="!busy" data-event-click="create()">{{action}}</div>
+			<div class="wg-button" data-if="canPlay &amp;&amp; !busy" data-event-click="play()">{{text.play}}</div>
+			<div class="wg-progress" data-if="busy">
+				<div class="wg-bar" data-style-width="progress + '%'"></div>
+				<div class="wg-stage">{{stage}}</div>
+			</div>
+			<div class="wg-failure" data-if="failure != ''">{{failure}}</div>
+		</div>
+		<div class="wg-right">
+			<div class="wg-section">{{text.landscape}}</div>
+			<div class="wg-chips">
+				<div class="wg-chip wg-third" data-for="item : landscapes" data-class-wg-on="item.id == landscape" data-event-click="choose('landscape', item.id)">{{item.name}}</div>
+			</div>
+			<div class="wg-section">{{text.theme}}</div>
+			<div class="wg-chips">
+				<div class="wg-chip wg-quarter" data-for="item : themes" data-class-wg-on="item.id == theme" data-event-click="choose('theme', item.id)">{{item.name}}</div>
+			</div>
+			<div class="wg-section">{{text.shape}}</div>
+			<div class="wg-row" data-for="slider : sliders">
+				<div class="wg-label">{{slider.name}}</div>
+				<input type="range" class="wg-slider" min="0" max="100" step="1" data-attr-value="slider.value" data-event-change="slide(slider.key)" />
+				<div class="wg-value">{{slider.value}}%</div>
+			</div>
+			<div class="wg-section">{{text.sides}}</div>
+			<div class="wg-chips">
+				<div class="wg-chip wg-third" data-for="item : symmetries" data-class-wg-on="item.id == symmetry" data-event-click="choose('symmetry', item.id)">{{item.name}}</div>
+			</div>
+			<div class="wg-row">
+				<div class="wg-label">{{text.perSide}}</div>
+				<div class="wg-step" data-event-click="changePerSide(-1)">-</div>
+				<div class="wg-number">{{perSide}}</div>
+				<div class="wg-step" data-event-click="changePerSide(1)">+</div>
+			</div>
+		</div>
+	</div>
+</div>
+</body>
+</rml>

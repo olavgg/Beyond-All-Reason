@@ -5822,6 +5822,9 @@ local initialModel = {
 	newMapSeedStr = "\226\128\148",
 	newMapArchetypeStr = "",
 	newMapGen = false, -- procedural terrain toggle; off (default) = dead-flat map
+	generateWorldText = BAR.I18N("ui.worldGenerator.menu"),
+	mirrorMapText = BAR.I18N("ui.mapMirror.menu"),
+	playMapText = BAR.I18N("ui.mapBuild.menu"),
 	-- Active tool slot for the panel swap (data-if="activeTool == 'fp'" etc). "" is the
 	-- terraform base panel (tf-terraform-controls); others: fp, wb, sp, mb, gb, dc, env, lp, stp, cl, diff.
 	activeTool = "",
@@ -7622,6 +7625,9 @@ local initialModel = {
 		local grassApi = WG.grassgl4
 		if grassApi and grassApi.clearGrass then
 			grassApi.clearGrass()
+			if WG.MapProject then
+				WG.MapProject.markDirty("grass")
+			end
 		end
 	end,
 
@@ -10295,6 +10301,37 @@ local initialModel = {
 		_nmRefreshSplatLabel()
 		widgetState._nmRefreshEnvLabel()
 		_nmRefreshTerrain(true)
+	end,
+	onFileGenerateWorld = function(_event)
+		playSound("click")
+		local d = widgetState.dmHandle
+		if d then
+			d.fileMenuOpen = false
+			d.newMapOpen = false
+		end
+		if WG.WorldGeneratorUI then
+			WG.WorldGeneratorUI.setOpen(true)
+		end
+	end,
+	onFileMirrorMap = function(_event)
+		playSound("click")
+		local d = widgetState.dmHandle
+		if d then
+			d.fileMenuOpen = false
+		end
+		if WG.MapMirrorUI then
+			WG.MapMirrorUI.setOpen(true)
+		end
+	end,
+	onFilePlayMap = function(_event)
+		playSound("click")
+		local d = widgetState.dmHandle
+		if d then
+			d.fileMenuOpen = false
+		end
+		if WG.MapBuildUI then
+			WG.MapBuildUI.setOpen(true)
+		end
 	end,
 	onNewMapClose = function(_event)
 		playSound("click")
@@ -19085,6 +19122,13 @@ function widget:Initialize()
 		buildProjectStartScript = function(manifest, slug)
 			return widgetState.buildProjectStartScript(manifest, slug)
 		end,
+		---Runs `restart` at once, or after the unsaved changes prompt lets it through.
+		---@param restart fun()
+		guardRestart = function(restart)
+			if not widgetState.quitGuardIntercept("newmap", restart) then
+				restart()
+			end
+		end,
 		---@return boolean capturing Whether the settings panel is waiting for a keypress to bind.
 		isCapturingKey = function()
 			return widgetState.settingsCapturing ~= nil
@@ -23043,6 +23087,15 @@ function widget:KeyPress(key, mods, isRepeat)
 		end
 	end
 	return false
+end
+
+function widget:LanguageChanged()
+	local model = widgetState.dmHandle
+	if model then
+		model.generateWorldText = BAR.I18N("ui.worldGenerator.menu")
+		model.mirrorMapText = BAR.I18N("ui.mapMirror.menu")
+		model.playMapText = BAR.I18N("ui.mapBuild.menu")
+	end
 end
 
 function widget:Shutdown()

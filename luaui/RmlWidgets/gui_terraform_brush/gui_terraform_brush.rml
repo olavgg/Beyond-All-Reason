@@ -37,11 +37,14 @@
 					<div id="btn-file" class="tf-header-btn tf-file-btn" data-class-active="fileMenuOpen" data-event-mousedown="onFileMenuToggle()"><img class="tf-header-icon" src="/luaui/images/terraform_brush/folder.png" /></div>
 					<div id="tf-file-menu" class="tf-file-menu" data-if="fileMenuOpen">
 						<div id="btn-file-newmap" class="tf-file-menu-item" data-event-mousedown="onFileNewMap()">New Map...</div>
+						<div id="btn-file-generateworld" class="tf-file-menu-item" data-event-mousedown="onFileGenerateWorld()">{{generateWorldText}}</div>
+						<div id="btn-file-mirrormap" class="tf-file-menu-item" data-event-mousedown="onFileMirrorMap()">{{mirrorMapText}}</div>
 						<div id="btn-file-save" class="tf-file-menu-item" data-event-mousedown="onFileSave()">
 							<div data-if="projectCurrentName == ''">Save</div>
 							<div data-if="projectCurrentName != ''">Save '{{projectCurrentName}}'</div>
 						</div>
 						<div class="tf-file-menu-item" data-event-mousedown="onFileSaveProject()">Save As...</div>
+						<div id="btn-file-playmap" class="tf-file-menu-item" data-event-mousedown="onFilePlayMap()">{{playMapText}}</div>
 						<div id="btn-file-openproject" class="tf-file-menu-item" data-event-mousedown="onFileOpenProject()">Open Project...</div>
 						<div id="btn-file-export" class="tf-file-menu-item">Export Map...</div>
 					</div>
@@ -11095,6 +11098,9 @@
 		<div class="tf-panel-body">
 
 		<div class="text-base text-keybind mb-2">Create a fresh flat map and reload the current session onto it. Unsaved terrain edits will be lost.</div>
+		<div class="tf-action-btn mb-2" data-event-mousedown="onFileGenerateWorld()">
+			<div class="tf-action-btn-text">{{generateWorldText}}</div>
+		</div>
 
 		<!-- Optional custom name; blank = automatic "Editor Flat <W>x<H>" -->
 		<div class="flex flex-row justify-between items-center mb-1">

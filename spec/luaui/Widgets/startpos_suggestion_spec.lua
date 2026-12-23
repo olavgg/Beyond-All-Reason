@@ -265,6 +265,33 @@ describe("startpos_suggestions_roundtrip", function()
 		toolEnv.widget:Shutdown()
 	end)
 
+	it("starts from the positions of a finished map, not from the placeholders of a canvas", function()
+		local function positionsOn(mapOptions)
+			local env = makeToolEnv()
+			env.Spring.GetMapOptions = function()
+				return mapOptions
+			end
+			env.VFS = {
+				Include = function(path)
+					if path == "common/mapinfo_read.lua" then
+						return function()
+							return {
+								teams = { [0] = { startpos = { x = 20, z = 20 } }, { startpos = { x = 500, z = 500 } } },
+							}
+						end
+					end
+					return VFS.Include(path, env)
+				end,
+			}
+			VFS.Include("luaui/Widgets/cmd_startpos_tool.lua", env)
+			env.widget:Initialize()
+			return env.WG.StartPosTool.getState().positions
+		end
+
+		assert.equals(2, #positionsOn({}))
+		assert.equals(0, #positionsOn({ blank_map_x = "16", blank_map_y = "16" }))
+	end)
+
 	local function makeSuggestionsEnv(encoded)
 		local gaiaTeamID = 999
 		return setmetatable({

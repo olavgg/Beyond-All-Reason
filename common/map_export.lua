@@ -27,6 +27,8 @@ MapExport.TILESET_FORMAT_VERSION = 1
 local format = string.format
 local floor = math.floor
 
+local DEFAULT_TIDE = 15 -- between the low and the medium tide of the lobby option
+
 --------------------------------------------------------------------------------
 -- Lua table files
 --------------------------------------------------------------------------------
@@ -329,6 +331,8 @@ end
 ---@field description string?
 ---@field author string?
 ---@field assetDirs string[]? folders searched for files the project only names (the skybox)
+---@field ownPictures boolean? the caller writes the .smf and .smt from the open map: no ground pictures are copied for
+--- the binary step, and the splat distribution ships as the project's .png
 
 ---@class MapExportReport
 ---@field ok boolean
@@ -341,6 +345,7 @@ end
 ---@field missing string[] files the map needs that the export could not find
 ---@field references table<string, string[]> game content the map names (features, decal textures, CEGs, blockout models, biome)
 ---@field errors string[]
+---@field compile table? what compile.json holds
 
 ---@param opts MapExportOpts
 ---@return MapExportReport
@@ -480,6 +485,7 @@ function MapExport.run(opts)
 		return type(s) == "table" and type(s.file) == "string" and s.file or nil
 	end
 
+	local rules = type(map.rules) == "table" and map.rules or {}
 	local mapinfo = {
 		-- The full archive name, version included: the engine appends the version to the name
 		-- only when the name does not already contain it anywhere, so "CM12" version "1" would
@@ -493,10 +499,10 @@ function MapExport.run(opts)
 		modtype = 3,
 		depend = {},
 		replace = {},
-		maphardness = 100,
+		maphardness = tonumber(rules.hardness) or 100,
 		notDeformable = false,
-		gravity = 130,
-		tidalStrength = 0,
+		gravity = tonumber(rules.gravity) or 130,
+		tidalStrength = tonumber(rules.tidal) or DEFAULT_TIDE,
 		maxMetal = 0.02,
 		extractorRadius = tonumber(map.extractor_radius) or 90,
 		voidWater = false,
@@ -504,7 +510,7 @@ function MapExport.run(opts)
 		autoShowMetal = true,
 		smf = {},
 		lighting = {},
-		atmosphere = {},
+		atmosphere = { minWind = tonumber(rules.wind_min), maxWind = tonumber(rules.wind_max) },
 		water = {},
 		splats = {},
 		resources = {},
@@ -545,7 +551,9 @@ function MapExport.run(opts)
 	-- Diffuse: per-square captures and/or a flat base colour, for the .smt -----
 	local diffuse = { base_color = vec(map.base_color, 3) }
 	local dsec = sections.diffuse
-	if type(dsec) == "table" then
+	if opts.ownPictures then
+		report.sections.diffuse = "written into the .smt by the caller"
+	elseif type(dsec) == "table" then
 		local sq = tonumber(dsec.square_size) or 1024
 		local nx = floor(sizeX * 512 / sq + 0.5)
 		local nz = floor(sizeZ * 512 / sq + 0.5)
@@ -718,7 +726,13 @@ function MapExport.run(opts)
 	-- Splats: the distribution texture (both renderers read it) + DNTS sets (legacy renderer only) --
 	-- the binary step encodes it as a DXT5 .dds with mipmaps, as maps usually ship it
 	local splatFile = sectionFile("splat")
-	if splatFile then
+	if splatFile and opts.ownPictures then
+		local splatName = base .. "_splat.png"
+		if copyFromProject(splatFile, "maps/" .. splatName) then
+			mapinfo.resources.splatDistrTex = splatName
+			report.sections.splat = "maps/" .. splatName
+		end
+	elseif splatFile then
 		local splatName = base .. "_splat.dds"
 		if copyFromProject(splatFile, "splat.png", true) then
 			compile.splat = { src = "splat.png", dds = "maps/" .. splatName }
@@ -968,6 +982,7 @@ function MapExport.run(opts)
 		.. "\n\nreturn mapinfo\n"
 	emit("mapinfo.lua", mapinfoText)
 	compile.max_metal = mapinfo.maxMetal
+	report.compile = compile
 	emit("compile.json", MapExport.toJson(compile), true)
 
 	for kind, set in pairs(refSets) do

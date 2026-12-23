@@ -694,6 +694,15 @@ end
 ---@type {action: string?, lights: table[]}?
 local undoGroup = nil
 
+-- The project has unsaved changes.
+local function markDirty()
+	---@type table?
+	local mp = WG.MapProject
+	if mp and mp.markDirty then
+		mp.markDirty("lights")
+	end
+end
+
 local function pushUndo(action, lights)
 	if undoGroup then
 		undoGroup.action = action
@@ -707,12 +716,7 @@ local function pushUndo(action, lights)
 	end
 	undoStack[#undoStack + 1] = { action = action, lights = lights }
 	redoStack = {}
-	-- Every light edit passes here: the project has unsaved changes.
-	---@type table?
-	local mp = WG.MapProject
-	if mp and mp.markDirty then
-		mp.markDirty("lights")
-	end
+	markDirty()
 end
 
 local function doUndo()
@@ -721,6 +725,7 @@ local function doUndo()
 	end
 	local entry = undoStack[#undoStack]
 	undoStack[#undoStack] = nil
+	markDirty()
 
 	if entry.action == "add" then
 		local removed = {}
@@ -749,6 +754,7 @@ local function doRedo()
 	end
 	local entry = redoStack[#redoStack]
 	redoStack[#redoStack] = nil
+	markDirty()
 
 	if entry.action == "add" then
 		-- Redo an add: place again the lights undo removed
@@ -1005,6 +1011,12 @@ local function clearAllLights()
 	end
 end
 
+-- For when the ground the lights stood on is replaced
+local function forgetHistory()
+	undoStack = {}
+	redoStack = {}
+end
+
 local function listSaves()
 	local files = {}
 	local found = VFS.DirList(SAVE_DIR, "*.lua", VFS.RAW) or {}
@@ -1039,8 +1051,7 @@ local function load(filename)
 
 	-- Clear existing lights first
 	clearAllLights()
-	undoStack = {}
-	redoStack = {}
+	forgetHistory()
 
 	local added = {}
 	for _, l in ipairs(data.lights) do
@@ -1645,6 +1656,7 @@ function widget:Initialize()
 		load = load,
 		listSaves = listSaves,
 		clearAll = clearAllLights,
+		forgetHistory = forgetHistory,
 
 		saveUserPreset = saveUserPreset,
 		listUserPresets = listUserPresets,

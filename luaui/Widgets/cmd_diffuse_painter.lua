@@ -92,6 +92,7 @@ local numSqX, numSqZ = 0, 0
 ---@field bound boolean
 ---@field dirty boolean
 ---@field allocFailed boolean?
+---@field savedPath string? File that holds exactly what the square shows.
 
 ---A paint layer; defaults in defaultLayer.
 ---@class DiffuseLayer
@@ -319,7 +320,7 @@ local pendingHistoryOps = {} -- "undo"/"redo"/number(target index); run in DrawW
 
 ---Map-project load job, advanced by projectLoadTick.
 ---@class DiffuseProjectLoadJob
----@field squares table `{sx, sy, path}` entries.
+---@field squares table `{sx, sy, path}` entries, or `{sx, sy, draw}` with a function that draws the square.
 ---@field channels table<string, string> Channel key -> PNG path.
 ---@field i integer
 ---@field cleared boolean?
@@ -338,7 +339,8 @@ local projectSaveResult = nil -- result table once the save job finished
 local pendingProjectLoad = nil -- map-project load job (chunked in DrawWorld); see projectLoadTick
 ---@type table?
 local projectLoadResult = nil -- result table once the load job finished
-local PROJECT_SAVE_SQUARES_PER_TICK = 4 -- 1024^2 readback+PNG encode each; full-map capture must not freeze
+local groundVersion = 0 -- goes up with every change to what the ground squares show
+local PROJECT_SAVE_SECONDS_PER_TICK = 0.02 -- encoding one square already takes longer, so only copied ones share a tick
 local PROJECT_LOAD_SQUARES_PER_TICK = 8
 local libraryScanned = false -- material library VFS walk done (deferred to first activate)
 ---@type [number, number, integer, boolean][]
@@ -388,6 +390,20 @@ local function getOrAllocSquare(sx, sy)
 	s = { sx = sx, sy = sy, seedTex = nil, compositeTex = nil, bound = false, dirty = true }
 	squares[k] = s
 	return s
+end
+
+---Texture for one ground square, which needs `gl.GenerateMipmap` after every change.
+---@return string?
+local function createSquareTex()
+	return glCreateTexture(TILE_PX, TILE_PX, {
+		border = false,
+		min_filter = GL.LINEAR_MIPMAP_LINEAR,
+		mag_filter = GL.LINEAR,
+		wrap_s = GL.CLAMP_TO_EDGE,
+		wrap_t = GL.CLAMP_TO_EDGE,
+		fbo = true,
+		format = GL.RGBA8,
+	})
 end
 
 local function ensureLayerMaskTex(layerId, key)
@@ -1762,15 +1778,7 @@ local function allocateSquare(s)
 		return false
 	end
 
-	local compositeTex = glCreateTexture(TILE_PX, TILE_PX, {
-		border = false,
-		min_filter = GL.LINEAR,
-		mag_filter = GL.LINEAR,
-		wrap_s = GL.CLAMP_TO_EDGE,
-		wrap_t = GL.CLAMP_TO_EDGE,
-		fbo = true,
-		format = GL.RGBA8,
-	})
+	local compositeTex = createSquareTex()
 	if not compositeTex then
 		glDeleteTexture(seedTex)
 		Echo("[Diffuse Painter] failed to create composite tex for " .. s.sx .. "," .. s.sy)
@@ -1788,6 +1796,7 @@ local function allocateSquare(s)
 		glUseShader(0)
 		glBlending(true)
 	end)
+	gl.GenerateMipmap(compositeTex)
 
 	s.seedTex = seedTex
 	s.compositeTex = compositeTex
@@ -1796,6 +1805,7 @@ local function allocateSquare(s)
 end
 
 local function bindSquare(s)
+	groundVersion = groundVersion + 1
 	if s.bound or not s.compositeTex then
 		return
 	end
@@ -1808,6 +1818,7 @@ local function bindSquare(s)
 end
 
 local function unbindAllSquares()
+	groundVersion = groundVersion + 1
 	for _, s in pairs(squares) do
 		if s.bound then
 			SetMapSquareTexture(s.sx, s.sy, "")
@@ -1817,23 +1828,41 @@ local function unbindAllSquares()
 end
 
 local function freeSquare(s)
+	groundVersion = groundVersion + 1
 	if s.bound then
 		SetMapSquareTexture(s.sx, s.sy, "")
 		s.bound = false
 	end
-	if s.compositeTex then
+	if s.compositeTex and s.compositeTex ~= s.seedTex then
 		glDeleteTexture(s.compositeTex)
-		s.compositeTex = nil
 	end
 	if s.seedTex then
 		glDeleteTexture(s.seedTex)
-		s.seedTex = nil
 	end
+	s.compositeTex, s.seedTex, s.savedPath = nil, nil, nil
 end
 
 -- ============================================================================
 -- Compositor pass: bakes one square from the seed through every enabled layer
 -- ============================================================================
+
+---Whether a layer shows on a square; a hand-painted one does where it has a mask.
+local function layerCovers(layer, key)
+	if not layer.enabled or (layer.opacity or 0) <= 0.001 then
+		return false
+	end
+	return not layer.handPaintEnabled or (masks[layer.id] and masks[layer.id][key]) ~= nil
+end
+
+local function isCovered(key)
+	for li = 1, #layers do
+		if layerCovers(layers[li], key) then
+			return true
+		end
+	end
+	return false
+end
+
 local function bakeSquare(s)
 	if not s or not s.compositeTex or not s.seedTex then
 		return
@@ -1841,6 +1870,24 @@ local function bakeSquare(s)
 	if not compositorShader then
 		return
 	end
+	local key = squareKey(s.sx, s.sy)
+
+	-- A loaded square shows its seed directly until a layer covers it, which halves the video memory.
+	if s.compositeTex == s.seedTex then
+		if not isCovered(key) then
+			s.dirty = false
+			bindSquare(s)
+			return
+		end
+		local compositeTex = createSquareTex()
+		if not compositeTex then
+			Echo("[Diffuse Painter] failed to create composite tex for " .. s.sx .. "," .. s.sy)
+			return
+		end
+		s.compositeTex = compositeTex
+		s.bound = false
+	end
+	s.savedPath = nil
 
 	glRenderToTexture(s.compositeTex, function()
 		glBlending(false)
@@ -1854,17 +1901,13 @@ local function bakeSquare(s)
 
 	-- Ping-pong per layer: composite -> shared TILE_PX scratch through the
 	-- compositor, then copy back.
-	local key = squareKey(s.sx, s.sy)
 	local squareOriginX = s.sx * SQUARE_SIZE_ELMOS
 	local squareOriginZ = s.sy * SQUARE_SIZE_ELMOS
 
 	for li = 1, #layers do
 		local layer = layers[li]
-		if layer.enabled and (layer.opacity or 0) > 0.001 then
-			local maskTex = nil
-			if layer.handPaintEnabled then
-				maskTex = ensureLayerMaskTex(layer.id, key)
-			end
+		if layerCovers(layer, key) then
+			local maskTex = layer.handPaintEnabled and masks[layer.id][key] or nil
 
 			local tempTex = getScratchTex(TILE_PX)
 			if tempTex then
@@ -1954,10 +1997,9 @@ local function bakeSquare(s)
 		end
 	end
 
+	gl.GenerateMipmap(s.compositeTex)
 	s.dirty = false
-	if not s.bound then
-		bindSquare(s)
-	end
+	bindSquare(s)
 end
 
 -- ============================================================================
@@ -2529,6 +2571,15 @@ function widget:Initialize()
 			end
 			return false
 		end,
+		---@return integer version Goes up with every change to what the ground squares show.
+		getGroundVersion = function()
+			return groundVersion
+		end,
+		---@return string? texture With mipmaps, `nil` where the ground is as the map has it.
+		getSquareTexture = function(sx, sy)
+			local s = squares[squareKey(sx, sy)]
+			return s and s.bound and s.compositeTex or nil
+		end,
 		getBrush = function()
 			return brushRadius, brushStrength, brushCurve, eraseMode
 		end,
@@ -2762,6 +2813,16 @@ end
 -- Map project save/load (cmd_map_project.lua), chunked in DrawWorld
 -- ============================================================================
 
+local function copyFile(from, to)
+	local content = VFS.LoadFile(from, VFS.RAW)
+	local file = content and io.open(to, "wb")
+	if not file then
+		return false
+	end
+	local written = file:write(content)
+	return file:close() and written and true or false
+end
+
 -- Save one square to <dir>sq_<sx>_<sy>.png. Painted squares save their baked
 -- composite; untouched squares (full capture) read the engine's own diffuse
 -- through a transient texture, so a compiled map's shipped art rides along in
@@ -2771,11 +2832,16 @@ local function projectSaveSquare(dir, sx, sy)
 	local fname = dir .. "sq_" .. sx .. "_" .. sy .. ".png"
 	local s = squares[squareKey(sx, sy)]
 	if s and s.compositeTex then
+		if s.savedPath and copyFile(s.savedPath, fname) then
+			s.savedPath = fname
+			return true
+		end
 		---@type boolean?
 		local ok
 		glRenderToTexture(s.compositeTex, function()
 			ok = gl.SaveImage(0, 0, TILE_PX, TILE_PX, fname, { yflip = false, alpha = true })
 		end)
+		s.savedPath = ok and fname or nil
 		return ok and true or false
 	end
 	local tmp = glCreateTexture(TILE_PX, TILE_PX, {
@@ -2825,8 +2891,8 @@ local function projectSaveTick()
 			return
 		end
 	end
-	local done = 0
-	while req.sy < numSqZ and done < PROJECT_SAVE_SQUARES_PER_TICK do
+	local tickStart = Spring.GetTimer()
+	while req.sy < numSqZ and Spring.DiffTimers(Spring.GetTimer(), tickStart) < PROJECT_SAVE_SECONDS_PER_TICK do
 		local k = squareKey(req.sx, req.sy)
 		local s = squares[k]
 		if req.allSquares or (s and s.compositeTex) then
@@ -2841,7 +2907,6 @@ local function projectSaveTick()
 			else
 				req.failed = (req.failed or 0) + 1
 			end
-			done = done + 1
 		end
 		req.sx = req.sx + 1
 		if req.sx >= numSqX then
@@ -2900,6 +2965,25 @@ local function projectLoadTick()
 	-- loaded PNGs), and undoing a pre-load snapshot would resurrect old paint.
 	if not req.cleared then
 		req.cleared = true
+		local listed = {}
+		for _, entry in ipairs(req.squares) do
+			listed[squareKey(entry.sx, entry.sy)] = true
+		end
+		for key, square in pairs(squares) do
+			if not listed[key] then
+				freeSquare(square)
+				squares[key], dirtySquares[key] = nil, nil
+			end
+		end
+		for key in pairs(channelsEnabled) do
+			if not req.channels[key] then
+				setChannelEnabled(key, false)
+				if channels[key] then
+					glDeleteTexture(channels[key].tex)
+					channels[key] = nil
+				end
+			end
+		end
 		clearHistory()
 		for _, layerMasks in pairs(masks) do
 			for _, maskTex in pairs(layerMasks) do
@@ -2913,58 +2997,41 @@ local function projectLoadTick()
 		req.i = req.i + 1
 		done = done + 1
 		local s = getOrAllocSquare(e.sx, e.sy)
-		local texName = ":l:" .. e.path
-		if s and gl.Texture(texName) then
+		local texName = e.path and ":l:" .. e.path
+		if s and (e.draw or gl.Texture(texName)) then
 			gl.Texture(false)
-			-- Recreate both textures FBO-capable: an engine-seeded seedTex is not
+			-- Recreate the texture FBO-capable: an engine-seeded seedTex is not
 			-- renderable, and the loaded PNG must become the square's new SEED so
 			-- later layer bakes composite over it instead of the engine texture.
 			freeSquare(s)
 			s.allocFailed = nil
-			s.seedTex = glCreateTexture(TILE_PX, TILE_PX, {
-				border = false,
-				min_filter = GL.LINEAR,
-				mag_filter = GL.LINEAR,
-				wrap_s = GL.CLAMP_TO_EDGE,
-				wrap_t = GL.CLAMP_TO_EDGE,
-				fbo = true,
-				format = GL.RGBA8,
-			})
-			s.compositeTex = s.seedTex
-					and glCreateTexture(TILE_PX, TILE_PX, {
-						border = false,
-						min_filter = GL.LINEAR,
-						mag_filter = GL.LINEAR,
-						wrap_s = GL.CLAMP_TO_EDGE,
-						wrap_t = GL.CLAMP_TO_EDGE,
-						fbo = true,
-						format = GL.RGBA8,
-					})
-				or nil
-			if s.seedTex and s.compositeTex then
-				local targets = { s.seedTex, s.compositeTex }
-				for t = 1, 2 do
-					glRenderToTexture(targets[t], function()
-						glBlending(false)
+			s.seedTex = createSquareTex()
+			if s.seedTex then
+				glRenderToTexture(s.seedTex, function()
+					glBlending(false)
+					if e.draw then
+						e.draw()
+					else
 						glUseShader(copyShader)
 						glTexture(0, texName)
 						glTexRect(-1, -1, 1, 1, 0, 0, 1, 1)
 						glTexture(0, false)
 						glUseShader(0)
-						glBlending(true)
-					end)
-				end
+					end
+					glBlending(true)
+				end)
+				gl.GenerateMipmap(s.seedTex)
+				s.compositeTex = s.seedTex
+				s.savedPath = e.path
 				s.dirty = false
 				bindSquare(s)
 				req.loaded = (req.loaded or 0) + 1
 			else
-				if s.seedTex then
-					glDeleteTexture(s.seedTex)
-					s.seedTex = nil
-				end
 				req.failed = (req.failed or 0) + 1
 			end
-			gl.DeleteTexture(texName)
+			if texName then
+				gl.DeleteTexture(texName)
+			end
 		else
 			req.failed = (req.failed or 0) + 1
 		end

@@ -16,6 +16,11 @@
 --   * Mirrors keep the silhouette, not the chirality (there is no mirrored mesh),
 --     so for either mirror axis roll -> -roll and pitch stays. A pure rotation
 --     leaves pitch and roll alone.
+--
+-- A transform can carry one half of the source only. Everything outside that half then counts as
+-- outside the map, so positions, masks and heights are all cut at the same line.
+
+---@alias MapTransformHalf "w"|"e"|"n"|"s"|"nw"|"ne"|"sw"|"se"
 
 ---@class MapTransformSpec
 ---@field rot number
@@ -24,6 +29,8 @@
 ---@field fit string
 ---@field anchorX number
 ---@field anchorZ number
+---@field half MapTransformHalf? Carry only this half of the source.
+---@field evenSeam boolean? The other half gets this one turned half way round, see seamCorrection.
 
 ---@class MapTransform
 ---@field rot number
@@ -42,11 +49,30 @@
 ---@field offZ number
 ---@field scaleX number
 ---@field scaleZ number
+---@field half MapTransformHalf?
+---@field evenSeam boolean
 local MapTransform = {}
 MapTransform.__index = MapTransform
 
 local HEADING_FULL = 65536
+local SEAM_FADE = 512 -- elmos over which seamCorrection fades out
+local SEAM_WIDTH = 2 -- elmos from the seam that still count as on it: saved positions lose their fraction
 local floor = math.floor
+
+-- From the middle of the map into each half. The corner halves are cut from corner to corner.
+---@type table<string, { x: number, z: number }>
+local INTO_HALF = {
+	w = { x = -1, z = 0 },
+	e = { x = 1, z = 0 },
+	n = { x = 0, z = -1 },
+	s = { x = 0, z = 1 },
+	nw = { x = -math.sqrt(0.5), z = -math.sqrt(0.5) },
+	ne = { x = math.sqrt(0.5), z = -math.sqrt(0.5) },
+	sw = { x = -math.sqrt(0.5), z = math.sqrt(0.5) },
+	se = { x = math.sqrt(0.5), z = math.sqrt(0.5) },
+}
+-- A mirror image across a corner to corner seam is a mirror in X with a quarter turn after it.
+local DIAGONAL_TURN = { nw = 90, se = 90, ne = 270, sw = 270 }
 
 -- Snap to one of the four quarter turns; anything else is not representable
 -- without resampling every texel through an arbitrary rotation.
@@ -91,6 +117,8 @@ function MapTransform.canonical(spec)
 		fit = fit,
 		anchorX = tonumber(spec.anchorX) or 0,
 		anchorZ = tonumber(spec.anchorZ) or 0,
+		half = INTO_HALF[spec.half or ""] and spec.half or nil,
+		evenSeam = spec.evenSeam and true or false,
 	}
 end
 
@@ -127,6 +155,8 @@ function MapTransform.new(spec, srcW, srcH, dstW, dstH)
 	T.fit = s.fit
 	T.anchorX = s.anchorX
 	T.anchorZ = s.anchorZ
+	T.half = s.half
+	T.evenSeam = s.evenSeam
 	T.srcW, T.srcH = srcW, srcH
 	T.dstW, T.dstH = dstW, dstH
 	T.oriW, T.oriH = MapTransform.orientedSize(s.rot, srcW, srcH)
@@ -160,7 +190,79 @@ function MapTransform.new(spec, srcW, srcH, dstW, dstH)
 end
 
 function MapTransform:isIdentity()
-	return self.rot == 0 and not self.mirrorX and not self.mirrorZ and self.srcW == self.dstW and self.srcH == self.dstH
+	return self.rot == 0
+		and not self.mirrorX
+		and not self.mirrorZ
+		and not self.half
+		and self.srcW == self.dstW
+		and self.srcH == self.dstH
+end
+
+----------------------------------------------------------------
+-- Halves
+----------------------------------------------------------------
+
+-- Elmos from the seam to a source position: positive in the half this transform carries,
+-- negative in the other one, 0 for a transform of the whole map.
+---@return number
+function MapTransform:seamDistance(x, z)
+	local into = INTO_HALF[self.half or ""]
+	if not into then
+		return 0
+	end
+	return into.x * (x - self.srcW * 0.5) + into.z * (z - self.srcH * 0.5)
+end
+
+-- Which side of the seam a thing at a source position stands on.
+---@return integer side 1 in the half this transform carries, 0 on the seam, -1 in the other half.
+function MapTransform:seamSide(x, z)
+	local distance = self:seamDistance(x, z)
+	if math.abs(distance) < SEAM_WIDTH then
+		return 0
+	end
+	return distance > 0 and 1 or -1
+end
+
+-- The part of a polygon that lies in the carried half, in source positions. Corners that stay
+-- are the same tables; less than three corners come back when nothing of the area is left.
+---@generic Corner: { x: number, z: number }
+---@param corners Corner[]
+---@return Corner[] kept
+function MapTransform:clip(corners)
+	local kept = {}
+	local last = corners[#corners]
+	for _, corner in ipairs(corners) do
+		local distance = self:seamDistance(corner.x, corner.z)
+		local lastDistance = self:seamDistance(last.x, last.z)
+		if (distance > 0 and lastDistance < 0) or (distance < 0 and lastDistance > 0) then
+			local share = lastDistance / (lastDistance - distance)
+			kept[#kept + 1] = { x = last.x + (corner.x - last.x) * share, z = last.z + (corner.z - last.z) * share }
+		end
+		if distance >= 0 then
+			kept[#kept + 1] = corner
+		end
+		last = corner
+	end
+	return kept
+end
+
+-- A half turn lays the two ends of the seam onto each other, and the ground breaks off where they
+-- differ. This takes away half of the difference at the seam and fades out into the half, so
+-- ground that already fits together stays as it is.
+---@param x number Source position.
+---@param z number
+---@param heightAt fun(x: number, z: number): number Ground of the source.
+---@return number correction To add to the height.
+function MapTransform:seamCorrection(x, z, heightAt)
+	local distance = self:seamDistance(x, z)
+	if not self.evenSeam or distance >= SEAM_FADE then
+		return 0
+	end
+	local into = INTO_HALF[self.half]
+	local seamX, seamZ = x - distance * into.x, z - distance * into.z
+	local near = 1 - distance / SEAM_FADE
+	local difference = heightAt(self.srcW - seamX, self.srcH - seamZ) - heightAt(seamX, seamZ)
+	return 0.5 * difference * near * near * (3 - 2 * near)
 end
 
 ----------------------------------------------------------------
@@ -191,7 +293,7 @@ function MapTransform:srcToDst(x, z)
 	end
 	local dx = u * self.scaleX + self.offX
 	local dz = v * self.scaleZ + self.offZ
-	local inside = dx >= 0 and dz >= 0 and dx <= self.dstW and dz <= self.dstH
+	local inside = dx >= 0 and dz >= 0 and dx <= self.dstW and dz <= self.dstH and self:seamDistance(x, z) >= 0
 	return dx, dz, inside
 end
 
@@ -221,7 +323,7 @@ function MapTransform:dstToSrc(x, z)
 	if self.mirrorZ then
 		sz = self.srcH - mz
 	end
-	local inside = sx >= 0 and sz >= 0 and sx <= self.srcW and sz <= self.srcH
+	local inside = sx >= 0 and sz >= 0 and sx <= self.srcW and sz <= self.srcH and self:seamDistance(sx, sz) >= 0
 	return sx, sz, inside
 end
 
@@ -414,6 +516,65 @@ function MapTransform.describeExpand(dir, copy)
 		both = "turned half way round",
 	})[copy] or copy
 	return "doubles the map " .. where .. ", the new half " .. how
+end
+
+----------------------------------------------------------------
+-- Mirroring one half onto the other
+----------------------------------------------------------------
+
+-- Two placements on a canvas of the same size: the half as it is, and its copy on the other side.
+---@param half MapTransformHalf? The half to keep.
+---@param copy "mirror"|"turn"? A mirror image across the seam, or the half turned half way round.
+---@return MapTransformSpec[]? plan `nil` for a corner half of a map that is not square.
+function MapTransform.mirrorPlan(half, copy, srcW, srcH)
+	local into = INTO_HALF[half or ""]
+	if not into or (DIAGONAL_TURN[half] and srcW ~= srcH) then
+		return nil
+	end
+	local isTurn = copy == "turn"
+	local function placement(rot, mirrorX, mirrorZ)
+		return {
+			rot = rot,
+			mirrorX = mirrorX,
+			mirrorZ = mirrorZ,
+			fit = "keep",
+			anchorX = 0,
+			anchorZ = 0,
+			half = half,
+			evenSeam = isTurn,
+		}
+	end
+	local copied = isTurn and placement(180, false, false)
+		or placement(DIAGONAL_TURN[half] or 0, into.x ~= 0, into.x == 0)
+	return { placement(0, false, false), copied }
+end
+
+-- The line through the half that a mirror replaces, `distance` elmos away from the seam.
+---@param half MapTransformHalf The half to keep.
+---@return number? x0 `nil` when the line misses the map.
+---@return number? z0
+---@return number? x1
+---@return number? z1
+function MapTransform.lineInReplaced(half, distance, srcW, srcH)
+	local into = INTO_HALF[half]
+	local x, z = srcW * 0.5 - into.x * distance, srcH * 0.5 - into.z * distance
+	local alongX, alongZ = -into.z, into.x
+	local from, to = -math.huge, math.huge
+	for _, axis in ipairs({ { x, alongX, srcW }, { z, alongZ, srcH } }) do
+		local start, along, size = axis[1], axis[2], axis[3]
+		if along == 0 then
+			if start < 0 or start > size then
+				return nil
+			end
+		else
+			local a, b = -start / along, (size - start) / along
+			from, to = math.max(from, math.min(a, b)), math.min(to, math.max(a, b))
+		end
+	end
+	if from >= to then
+		return nil
+	end
+	return x + alongX * from, z + alongZ * from, x + alongX * to, z + alongZ * to
 end
 
 ----------------------------------------------------------------

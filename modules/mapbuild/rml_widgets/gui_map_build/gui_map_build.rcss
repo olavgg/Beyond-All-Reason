@@ -1,0 +1,38 @@
+.mb-window {
+	left: 36vw;
+	top: 22vh;
+	width: 400dp;
+}
+
+.mb-name {
+	font-size: 16dp;
+	font-weight: bold;
+}
+
+.mb-version {
+	margin-right: 8dp;
+	color: #b6bac4;
+}
+
+.mb-half {
+	width: 195dp;
+}
+
+.mb-finding {
+	margin-bottom: 3dp;
+	padding: 4dp 8dp;
+	font-size: 13dp;
+	line-height: 18dp;
+	border-radius: 4dp;
+	background-color: #fdc04c26;
+	color: #fdd98f;
+}
+
+.mb-finding.mb-good {
+	background-color: #2f7d4a40;
+	color: #9fe0b4;
+}
+
+.mb-stage {
+	width: 400dp;
+}

@@ -158,6 +158,7 @@ local REDO_HEADER = "$feature_redo$"
 local SAVE_HEADER = "$feature_save$"
 local LOAD_HEADER = "$feature_load$"
 local CLEARALL_HEADER = "$feature_clearall$"
+local FORGET_HEADER = "$feature_forget$"
 
 local MAX_UNDO = 100
 
@@ -224,6 +225,18 @@ local gaiaTeamID
 -- re-uploads it after a reload); this table is what capture and save use.
 ---@type table<integer, any> featureID -> visual scale
 local featureScales = {}
+
+-- Destroyed features stay in GetAllFeatures until the next sim frame, which a paused game does not have.
+---@type table<integer, boolean>
+local dying = {}
+
+local function destroyFeature(featureID)
+	dying[featureID] = true
+	DestroyFeature(featureID)
+end
+
+-- For other synced gadgets of the editor that take features off the map.
+GG.FeaturePlacer = { destroyFeature = destroyFeature }
 
 ----------------------------------------------------------------
 -- Per-feature scaling
@@ -586,6 +599,9 @@ end
 -- included, so undoing a removal restores what was there rather than a flat
 -- copy of it.
 local function captureFeature(featureID)
+	if dying[featureID] then
+		return nil
+	end
 	local defID = GetFeatureDefID(featureID)
 	local def = defID and FeatureDefs[defID]
 	if not def then
@@ -631,7 +647,7 @@ local function removeFeatures(centerX, centerZ, radius, shape, angleDeg)
 			local snapshot = captureFeature(fid)
 			if snapshot then
 				removed[#removed + 1] = snapshot
-				DestroyFeature(fid)
+				destroyFeature(fid)
 			end
 		end
 	end
@@ -648,7 +664,7 @@ local function removeFeatureIDs(payload)
 			local snapshot = captureFeature(fid)
 			if snapshot then
 				removed[#removed + 1] = snapshot
-				DestroyFeature(fid)
+				destroyFeature(fid)
 			end
 		end
 	end
@@ -757,7 +773,7 @@ local function destroyAll(features)
 	for i = 1, #features do
 		local f = features[i]
 		if ValidFeatureID(f.id) then
-			DestroyFeature(f.id)
+			destroyFeature(f.id)
 		end
 	end
 end
@@ -877,7 +893,7 @@ local function clearAllFeatures()
 		local snapshot = captureFeature(fid)
 		if snapshot then
 			removed[#removed + 1] = snapshot
-			DestroyFeature(fid)
+			destroyFeature(fid)
 		end
 	end
 	if #removed > 0 then
@@ -972,6 +988,17 @@ function gadget:RecvLuaMsg(msg, playerID)
 		end
 		closeStroke()
 		clearAllFeatures()
+		return true
+	end
+
+	-- Forget the history: the ground it belongs to has been replaced
+	if msg == FORGET_HEADER then
+		if not Spring.IsCheatingEnabled() then
+			return true
+		end
+		closeStroke()
+		undoStack, redoStack = {}, {}
+		sendHistoryUpdate()
 		return true
 	end
 
@@ -1077,6 +1104,11 @@ end
 -- inherits the id.
 function gadget:FeatureDestroyed(featureID, allyTeamID)
 	featureScales[featureID] = nil
+	dying[featureID] = nil
+end
+
+function gadget:Shutdown()
+	GG.FeaturePlacer = nil
 end
 
 function gadget:GameFrame(frame)
