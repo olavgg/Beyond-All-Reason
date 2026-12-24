@@ -43,17 +43,30 @@ return function(model)
 		return isVulkanSupported() and Spring.GetConfigInt("VulkanRenderer", 0) == 1
 	end
 
-	local function isPathTracing()
-		return Spring.GetConfigInt("VulkanRTXPathTracing", 0) > 0 and Spring.GetConfigInt("VulkanQuality", 3) > 0
+	local MIN_PATH_TRACING_QUALITY = 2
+
+	local function getPathTracingMode()
+		if Spring.GetConfigInt("VulkanQuality", 3) < MIN_PATH_TRACING_QUALITY then
+			return 0
+		end
+		return Spring.GetConfigInt("VulkanRTXPathTracing", 0)
 	end
 
-	-- Path tracing replaces these effects: the engine refuses their shaders while it is on.
-	local deferredWidgets = { "Deferred rendering GL4", "Bloom Shader Deferred", "Outline Shader GL4", "SSAO" }
+	-- Path tracing replaces these effects. While loading their shaders, the engine decides by its mode whether it
+	-- refuses them or, for the lights, traces what the widget draws.
+	local deferredWidgets = {
+		"Deferred rendering GL4",
+		"Bloom Shader Deferred",
+		"Outline Shader GL4",
+		"SSAO",
+		"Ground AO Plates GL4",
+		"Ground AO Plates Features GL4",
+	}
 
 	local function setVulkanConfig(key, value)
-		local wasPathTracing = isPathTracing()
+		local oldMode = getPathTracingMode()
 		Spring.SetConfigInt(key, value)
-		if not isVulkanRunning() or isPathTracing() == wasPathTracing then
+		if not isVulkanRunning() or getPathTracingMode() == oldMode then
 			return
 		end
 		for _, name in ipairs(deferredWidgets) do

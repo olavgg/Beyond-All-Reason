@@ -287,7 +287,7 @@ describe("Vulkan rows in options/rows/gfx.lua", function()
 		assert.is_false(zinkGl.byId.vulkan_renderer_restart.visible())
 	end)
 
-	it("reloads the wanted deferred widgets only when path tracing starts or stops", function()
+	it("reloads the wanted deferred widgets only when the mode of path tracing changes", function()
 		local ctx = loadGfxRows({
 			vulkanSupported = true,
 			glRenderer = "Vulkan 1.4 (NVIDIA GeForce RTX 3090)",
@@ -297,8 +297,7 @@ describe("Vulkan rows in options/rows/gfx.lua", function()
 		local reload = { "remove Bloom Shader Deferred", "enable Bloom Shader Deferred" }
 		local pathTracing, quality = ctx.byId.vulkan_rtx_pathtracing, ctx.byId.vulkan_quality
 
-		pathTracing.onchange(pathTracing, 3)
-		quality.onchange(quality, 2)
+		quality.onchange(quality, 3)
 		assert.are.same({}, ctx.widgetCalls)
 
 		pathTracing.onchange(pathTracing, 1)
@@ -306,8 +305,15 @@ describe("Vulkan rows in options/rows/gfx.lua", function()
 		assert.are.same(reload, ctx.widgetCalls)
 
 		pathTracing.onchange(pathTracing, 2)
-		quality.onchange(quality, 1)
+		pathTracing.onchange(pathTracing, 3)
 		assert.are.equal(6, #ctx.widgetCalls)
+
+		-- Medium quality is without path tracing
+		quality.onchange(quality, 2)
+		assert.are.equal(8, #ctx.widgetCalls)
+		quality.onchange(quality, 1)
+		pathTracing.onchange(pathTracing, 1)
+		assert.are.equal(8, #ctx.widgetCalls)
 	end)
 
 	it("requires two clicks to confirm and sends restart_with_state during a running match", function()

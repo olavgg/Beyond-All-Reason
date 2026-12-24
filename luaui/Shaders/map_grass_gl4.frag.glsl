@@ -22,10 +22,12 @@ uniform vec4 grassuniforms; //windx, windz, windstrength, globalalpha
 uniform float distanceMult; //yes this is the additional distance multiplier
 
 uniform vec4 nightFactor;
+uniform float litGroundShare; // above 0 when the blades take the light of lamps from litGroundTex
 
 uniform sampler2D grassBladeColorTex;
 uniform sampler2D mapGrassColorModTex;
 uniform sampler2D grassWindPerturbTex;
+uniform sampler2D litGroundTex;
 
 in DataVS {
 	//vec3 worldPos;
@@ -64,7 +66,12 @@ void main() {
 	#if DEBUG == 1
 		fragColor.a *= clamp(texCoord0.w *3,0.0,1.0);
 	#endif
+	vec3 bladeShade = clamp(fragColor.rgb / max(mapColor.rgb, vec3(0.05)), 0.5, 1.1);
 	fragColor.rgb *= nightFactor.rgb;
+	if (litGroundShare > 0.0) {
+		vec3 litGround = texture(litGroundTex, (gl_FragCoord.xy - viewGeometry.zw) / viewGeometry.xy).rgb;
+		fragColor.rgb += max(litGround - 1.2 * mapColor.rgb * nightFactor.rgb, vec3(0.0)) * bladeShade * litGroundShare;
+	}
 
 	if (fragColor.a < ALPHATHRESHOLD)
 		discard;// needed for depthmask

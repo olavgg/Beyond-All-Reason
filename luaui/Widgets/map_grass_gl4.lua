@@ -121,6 +121,9 @@ local grassConfig = {
 
 local nightFactor = { 1, 1, 1, 1 }
 
+local isVulkan = VFS.Include("luaui/Include/gpu.lua").isNativeVulkan
+local MIN_PATH_TRACING_QUALITY = 2 -- of VulkanQuality, below it the engine does not trace paths
+
 local distanceMult = 0.45
 
 local MAX_BEND_UNITS = 128
@@ -1240,11 +1243,13 @@ makeShaderVAO = function()
 			shadowTex = 3, -- perlin
 			losTex = 4, -- perlin
 			heightmapTex = 5, -- perlin
+			litGroundTex = 6, -- copy of the screen
 		},
 		uniformFloat = {
 			grassuniforms = { 1, 1, 1, 1 },
 			distanceMult = distanceMult,
 			nightFactor = { 1, 1, 1, 1 },
+			litGroundShare = 0,
 		},
 		shaderConfig = grassConfig.grassShaderParams,
 		silent = true,
@@ -1765,6 +1770,26 @@ local glTexture = gl.Texture
 
 local smoothGrassFadeExp = 1
 
+-- With path tracing the lamps are part of the ground's picture, and no widget adds their light over the grass. At night
+-- the blades take it from that picture.
+local function getLitGround()
+	if
+		not isVulkan
+		or Spring.GetConfigInt("VulkanRTXPathTracing", 0) == 0
+		or Spring.GetConfigInt("VulkanQuality", 3) < MIN_PATH_TRACING_QUALITY
+	then
+		return nil, 0
+	end
+	local share = 1 - mathMax(nightFactor[1], nightFactor[2], nightFactor[3])
+	local screenCopies = WG.screencopymanager
+	if share < 0.05 or not screenCopies then
+		return nil, 0
+	end
+	local litGround = screenCopies.GetScreenCopy()
+	screenCopies.InvalidateScreenCopy()
+	return litGround, litGround and mathMin(1, 2 * share) or 0
+end
+
 -- Visible instance ranges of the last tile cull as {start1, count1, start2, count2, ...}, replayed while the
 -- camera, fade range and tile tables are unchanged (the cull is ~200 sphere tests per frame)
 local cullRuns = { n = 0 } ---@type { n: integer, [integer]: integer }
@@ -1817,12 +1842,18 @@ function widget:DrawWorldPreUnit()
 		gl.DepthMask(true)
 		gl.Culling(GL.BACK) -- needs better front and back instead of using this
 
+		-- before the other textures, as making the copy unbinds one
+		local litGround, litGroundShare = getLitGround()
+
 		glTexture(0, grassConfig.grassBladeColorTex)
 		glTexture(1, grassConfig.mapGrassColorModTex)
 		glTexture(2, grassConfig.grassWindPerturbTex)
 		glTexture(3, "$shadow")
 		glTexture(4, "$info")
 		glTexture(5, "$heightmap")
+		if litGround then
+			glTexture(6, litGround)
+		end
 
 		-- Bind unit bending SSBO
 		if unitBendSSBO then
@@ -1836,6 +1867,7 @@ function widget:DrawWorldPreUnit()
 		grassShader:SetUniform("grassuniforms", offsetX, offsetZ, windStrength, smoothGrassFadeExp)
 		grassShader:SetUniform("distanceMult", distanceMult)
 		grassShader:SetUniform("nightFactor", nightFactor[1], nightFactor[2], nightFactor[3], nightFactor[4])
+		grassShader:SetUniform("litGroundShare", litGroundShare)
 		if unitBendSSBO then
 			grassShader:SetUniformInt("unitBendCount", unitBendCount)
 		end
@@ -1955,6 +1987,9 @@ function widget:DrawWorldPreUnit()
 		glTexture(3, false)
 		glTexture(4, false)
 		glTexture(5, false)
+		if litGround then
+			glTexture(6, false)
+		end
 
 		gl.DepthTest(GL.ALWAYS)
 		gl.DepthMask(false)
